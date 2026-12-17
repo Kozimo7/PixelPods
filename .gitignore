@@ -1,0 +1,19 @@
+# Gradle & Build
+.gradle/
+build/
+app/build/
+local.properties
+
+# IDE & OS
+.idea/
+*.iml
+*.apk
+*.aab
+.DS_Store
+Thumbs.db
+
+# Impeccable runtime & machine-local state
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/config.local.json
