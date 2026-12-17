@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,8 +28,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pixelpods.app.model.HeadphoneCapabilities
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.ui.icons.PixelPodsIcons
@@ -122,7 +125,13 @@ fun ListeningModeBar(
                             text = item.label,
                             style = MaterialTheme.typography.labelMedium,
                             color = contentColor,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
+                            autoSize = TextAutoSize.StepBased(
+                                minFontSize = 8.sp,
+                                maxFontSize = 12.sp,
+                                stepSize = 0.5.sp,
+                            ),
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
