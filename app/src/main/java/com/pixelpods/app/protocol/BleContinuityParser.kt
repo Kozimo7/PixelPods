@@ -13,9 +13,11 @@ data class BleContinuitySnapshot(
     val caseBattery: BatteryReading,
     val leftPlacement: EarPlacement,
     val rightPlacement: EarPlacement,
+    val isFlipped: Boolean,
     val isLidOpen: Boolean,
     val lidCounter: Int,
     val rssi: Int,
+    val rawStatusBytesHex: String,
 ) {
     val modelIdHex: String
         get() = "0x" + modelIdRaw.toString(16).uppercase().padStart(4, '0')
@@ -28,20 +30,31 @@ data class BleContinuitySnapshot(
 object BleContinuityParser {
     const val APPLE_MANUFACTURER_ID = 0x004C
     private const val MIN_PAYLOAD_SIZE = 27
+    private const val TYPE_PROXIMITY_PAIRING = 0x07.toByte()
+    private const val SUBTYPE_PROXIMITY_PAIRING = 0x19.toByte()
+
+    private const val MASK_ORIENTATION_NORMAL = 0x20
+    private const val MASK_PRIMARY_IN_EAR = 0x02
+    private const val MASK_SECONDARY_IN_EAR = 0x08
+    private const val MASK_CHARGE_PRIMARY = 0x01
+    private const val MASK_CHARGE_SECONDARY = 0x02
+    private const val MASK_CHARGE_CASE = 0x04
+    private const val MASK_LID_CLOSED = 0x08
+    private const val MASK_LID_COUNTER = 0x07
+    private const val MAX_BATTERY_NIBBLE = 10
 
     fun parse(data: ByteArray, rssi: Int = 0): BleContinuitySnapshot? {
         if (data.size < MIN_PAYLOAD_SIZE) return null
-        if (data[0] != 0x07.toByte() || data[1] != 0x19.toByte()) return null
+        if (data[0] != TYPE_PROXIMITY_PAIRING || data[1] != SUBTYPE_PROXIMITY_PAIRING) return null
 
         val modelIdRaw = ((data[3].toInt() and 0xFF) shl 8) or (data[4].toInt() and 0xFF)
         val model = HeadphoneModel.fromBleModelId(modelIdRaw)
 
         val status = data[5].toInt() and 0xFF
-        val isFlipped = (status and 0x20) == 0
+        val isFlipped = (status and MASK_ORIENTATION_NORMAL) == 0
 
-        val primaryInEar = (status and 0x02) != 0
-        val secondaryInEar = (status and 0x08) != 0
-        val bothInCase = (status and 0x01) != 0 && (status and 0x04) != 0
+        val primaryInEar = (status and MASK_PRIMARY_IN_EAR) != 0
+        val secondaryInEar = (status and MASK_SECONDARY_IN_EAR) != 0
 
         val budsByte = data[6].toInt() and 0xFF
         val primaryNibble = (budsByte ushr 4) and 0x0F
@@ -51,9 +64,9 @@ object BleContinuityParser {
         val caseNibble = caseAndChargeByte and 0x0F
         val chargeFlags = (caseAndChargeByte ushr 4) and 0x0F
 
-        val primaryCharging = (chargeFlags and 0x01) != 0
-        val secondaryCharging = (chargeFlags and 0x02) != 0
-        val caseCharging = (chargeFlags and 0x04) != 0
+        val primaryCharging = (chargeFlags and MASK_CHARGE_PRIMARY) != 0
+        val secondaryCharging = (chargeFlags and MASK_CHARGE_SECONDARY) != 0
+        val caseCharging = (chargeFlags and MASK_CHARGE_CASE) != 0
 
         val leftNibble = if (isFlipped) secondaryNibble else primaryNibble
         val rightNibble = if (isFlipped) primaryNibble else secondaryNibble
@@ -63,11 +76,11 @@ object BleContinuityParser {
         val rightInEar = if (isFlipped) primaryInEar else secondaryInEar
 
         val lidByte = data[8].toInt() and 0xFF
-        val lidOpen = (lidByte and 0x08) != 0 || !bothInCase
-        val lidCounter = lidByte and 0x07
+        // In Apple 0x07 0x19 Proximity Pairing, byte 8 bit 3 (0x08) is set when the lid is closed.
+        val lidOpen = (lidByte and MASK_LID_CLOSED) == 0
+        val lidCounter = lidByte and MASK_LID_COUNTER
 
-        val leftPlacement = resolvePlacement(leftInEar, leftCharging, leftNibble)
-        val rightPlacement = resolvePlacement(rightInEar, rightCharging, rightNibble)
+        val rawStatusBytesHex = AapPackets.toHexString(data.copyOfRange(5, 9))
 
         return BleContinuitySnapshot(
             modelIdRaw = modelIdRaw,
@@ -87,21 +100,21 @@ object BleContinuityParser {
                 isCharging = caseCharging,
                 source = TelemetrySource.BLE_COARSE,
             ),
-            leftPlacement = leftPlacement,
-            rightPlacement = rightPlacement,
+            leftPlacement = resolvePlacement(leftInEar, leftCharging, leftNibble),
+            rightPlacement = resolvePlacement(rightInEar, rightCharging, rightNibble),
+            isFlipped = isFlipped,
             isLidOpen = lidOpen,
             lidCounter = lidCounter,
             rssi = rssi,
+            rawStatusBytesHex = rawStatusBytesHex,
         )
     }
 
-    private fun nibbleToPercent(nibble: Int): Int? = when {
-        nibble in 0..10 -> nibble * 10
-        else -> null
-    }
+    private fun nibbleToPercent(nibble: Int): Int? =
+        if (nibble in 0..MAX_BATTERY_NIBBLE) nibble * 10 else null
 
     private fun resolvePlacement(inEar: Boolean, isCharging: Boolean, nibble: Int): EarPlacement = when {
-        nibble !in 0..10 -> EarPlacement.UNKNOWN
+        nibble !in 0..MAX_BATTERY_NIBBLE -> EarPlacement.UNKNOWN
         inEar -> EarPlacement.IN_EAR
         isCharging -> EarPlacement.IN_CASE
         else -> EarPlacement.OUT_OF_EAR

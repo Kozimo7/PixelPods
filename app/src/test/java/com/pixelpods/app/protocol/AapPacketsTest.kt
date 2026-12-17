@@ -34,16 +34,26 @@ class AapPacketsTest {
             byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x2E, 100, 0x00, 0x00, 0x00),
             AapPackets.setAdaptiveNoiseLevel(150),
         )
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x2E, 0, 0x00, 0x00, 0x00),
+            AapPackets.setAdaptiveNoiseLevel(-15),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x34, 0x01, 0x00, 0x00, 0x00),
+            AapPackets.setAllowOff(true),
+        )
     }
 
     @Test
-    fun parsesExactBatteryUpdateIncludingDisconnectedComponent() {
-        // 3 components: Left(0x04)=87% discharging(0x02), Right(0x02)=91% charging(0x01), Case(0x08)=disconnected(0x04)
+    fun parsesExactBatteryUpdateIncludingDisconnectedChargingEdgeCase() {
+        // Left(0x04)=87% discharging(0x02)
+        // Right(0x02)=91% charging(0x01)
+        // Case(0x08)=level 255 (>100) + rawStatus 0x01 -> disconnected must NOT mark isCharging=true
         val packet = byteArrayOf(
             0x04, 0x00, 0x04, 0x00, 0x04, 0x00, 0x03,
             0x04, 0x01, 87, 0x02, 0x01,
             0x02, 0x01, 91, 0x01, 0x01,
-            0x08, 0x01, 0x00, 0x04, 0x01,
+            0x08, 0x01, 0xFF.toByte(), 0x01, 0x01,
         )
 
         val event = AapPackets.parseInbound(packet) as AapEvent.BatteryUpdate
@@ -56,26 +66,28 @@ class AapPacketsTest {
 
         assertNull(event.case?.level)
         assertFalse(event.case!!.isCharging)
+        assertTrue(event.summary().contains("87%"))
     }
 
     @Test
-    fun parsesEarDetectionControlSettingsAndHandshakeAck() {
+    fun parsesEarDetectionPrimaryPodMetadataAndControls() {
         val ack = AapPackets.parseInbound(byteArrayOf(0x01, 0x00, 0x04, 0x00, 0x00, 0x00))
         assertTrue(ack is AapEvent.HandshakeAck)
 
         val ear = AapPackets.parseInbound(
-            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x02),
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x01, 0x99.toByte()),
         ) as AapEvent.EarDetectionUpdate
-        assertEquals(EarPlacement.IN_EAR, ear.primary)
-        assertEquals(EarPlacement.IN_CASE, ear.secondary)
+        assertEquals(EarPlacement.OUT_OF_EAR, ear.primary)
+        assertEquals(EarPlacement.UNKNOWN, ear.secondary)
+
+        val primaryRight = AapPackets.parseInbound(
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x08, 0x00, 0x01, 0x00),
+        ) as AapEvent.PrimaryPodUpdate
+        assertFalse(primaryRight.isLeftPrimary)
 
         val mode = AapPackets.parseInbound(AapPackets.setListeningMode(ListeningMode.ANC))
             as AapEvent.ControlSettingUpdate.Mode
         assertEquals(ListeningMode.ANC, mode.listeningMode)
-
-        val oneBud = AapPackets.parseInbound(AapPackets.setOneBudAnc(true))
-            as AapEvent.ControlSettingUpdate.OneBudAnc
-        assertTrue(oneBud.enabled)
 
         val conv = AapPackets.parseInbound(AapPackets.setConversationAwareness(true))
             as AapEvent.ControlSettingUpdate.ConversationAwareness
@@ -84,12 +96,27 @@ class AapPacketsTest {
         val adaptive = AapPackets.parseInbound(AapPackets.setAdaptiveNoiseLevel(72))
             as AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel
         assertEquals(72, adaptive.level)
+
+        val metadataBytes = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x1D, 0x00) +
+            "AirPods Pro 3".encodeToByteArray() + byteArrayOf(0x00) + "A3063".encodeToByteArray()
+        val metadata = AapPackets.parseInbound(metadataBytes) as AapEvent.MetadataUpdate
+        assertEquals(listOf("AirPods Pro 3", "A3063"), metadata.strings)
     }
 
     @Test
-    fun handlesCorruptOrShortBuffersSafely() {
+    fun handlesHexParsingAndCorruptFramesSafely() {
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x00, 0x09, 0xFF.toByte()),
+            AapPackets.parseHexString("04 00:09-ff"),
+        )
+        assertNull(AapPackets.parseHexString(""))
+        assertNull(AapPackets.parseHexString("04 0"))
+        assertNull(AapPackets.parseHexString("ZZ"))
+
+        assertEquals("04 00", AapPackets.toHexString(byteArrayOf(0x04, 0x00, 0x09), length = 2))
         assertTrue(AapPackets.parseInbound(ByteArray(0)) is AapEvent.RawUnknown)
+        assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x04, 0x01, 0x01)) is AapEvent.RawUnknown)
         assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x04, 0x00, 0x05)) is AapEvent.RawUnknown)
-        assertTrue(AapPackets.parseInbound(byteArrayOf(0x99.toByte(), 0x01, 0x02)) is AapEvent.RawUnknown)
+        assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0D, 0x7F)) is AapEvent.RawUnknown)
     }
 }

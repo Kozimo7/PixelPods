@@ -19,6 +19,10 @@ sealed interface AapEvent {
         val secondary: EarPlacement,
     ) : AapEvent
 
+    data class PrimaryPodUpdate(
+        val isLeftPrimary: Boolean,
+    ) : AapEvent
+
     sealed interface ControlSettingUpdate : AapEvent {
         data class Mode(val listeningMode: ListeningMode) : ControlSettingUpdate
         data class OneBudAnc(val enabled: Boolean) : ControlSettingUpdate
@@ -29,6 +33,34 @@ sealed interface AapEvent {
     data class MetadataUpdate(val strings: List<String>) : AapEvent
 
     data class RawUnknown(val hex: String) : AapEvent
+
+    fun summary(): String = when (this) {
+        HandshakeAck -> "Handshake Ack"
+        is BatteryUpdate -> buildString {
+            append("Battery L:")
+            append(left?.clampedLevel ?: "--")
+            append("% R:")
+            append(right?.clampedLevel ?: "--")
+            append("% C:")
+            append(case?.clampedLevel ?: "--")
+            append('%')
+        }
+        is EarDetectionUpdate ->
+            "Ear Detect primary=${primary.label}, secondary=${secondary.label}"
+        is PrimaryPodUpdate ->
+            "Primary pod=${if (isLeftPrimary) "Left" else "Right"}"
+        is ControlSettingUpdate.Mode ->
+            "Mode=${listeningMode.label}"
+        is ControlSettingUpdate.OneBudAnc ->
+            "One-Bud ANC=$enabled"
+        is ControlSettingUpdate.ConversationAwareness ->
+            "Conversation Awareness=$enabled"
+        is ControlSettingUpdate.AdaptiveNoiseLevel ->
+            "Adaptive Level=$level"
+        is MetadataUpdate ->
+            "Metadata (${strings.joinToString(", ")})"
+        is RawUnknown -> "Unknown frame"
+    }
 }
 
 /**
@@ -37,9 +69,27 @@ sealed interface AapEvent {
 object AapPackets {
     const val AAP_PSM = 0x1001
 
-    val HEADER: ByteArray = byteArrayOf(0x04, 0x00, 0x04, 0x00)
-
+    private val HEADER: ByteArray = byteArrayOf(0x04, 0x00, 0x04, 0x00)
     private val HANDSHAKE_ACK_PREFIX: ByteArray = byteArrayOf(0x01, 0x00, 0x04, 0x00)
+
+    private const val OPCODE_BATTERY = 0x04
+    private const val OPCODE_EAR_DETECTION = 0x06
+    private const val OPCODE_PRIMARY_POD = 0x08
+    private const val OPCODE_CONTROL = 0x09
+    private const val OPCODE_METADATA = 0x1D
+
+    private const val SUB_LISTENING_MODE = 0x0D
+    private const val SUB_ONE_BUD_ANC = 0x1B
+    private const val SUB_CONVERSATION_AWARENESS = 0x28
+    private const val SUB_ADAPTIVE_LEVEL = 0x2E
+    private const val SUB_ALLOW_OFF = 0x34
+
+    private const val COMPONENT_RIGHT = 0x02
+    private const val COMPONENT_LEFT = 0x04
+    private const val COMPONENT_CASE = 0x08
+
+    private const val BATTERY_STATUS_CHARGING = 0x01
+    private const val BATTERY_STATUS_DISCONNECTED = 0x04
 
     fun handshake(): ByteArray = byteArrayOf(
         0x00, 0x00, 0x04, 0x00,
@@ -61,32 +111,29 @@ object AapPackets {
         0xFF.toByte(), 0xFF.toByte(),
     )
 
-    fun setListeningMode(mode: ListeningMode): ByteArray = byteArrayOf(
-        0x04, 0x00, 0x04, 0x00,
-        0x09, 0x00, 0x0D, mode.aapByte,
-        0x00, 0x00, 0x00,
-    )
+    fun setListeningMode(mode: ListeningMode): ByteArray =
+        controlCommand(SUB_LISTENING_MODE, mode.aapByte)
 
-    fun setOneBudAnc(enabled: Boolean): ByteArray = byteArrayOf(
-        0x04, 0x00, 0x04, 0x00,
-        0x09, 0x00, 0x1B, if (enabled) 0x01 else 0x02,
-        0x00, 0x00, 0x00,
-    )
+    fun setOneBudAnc(enabled: Boolean): ByteArray =
+        controlCommand(SUB_ONE_BUD_ANC, if (enabled) 0x01 else 0x02)
 
-    fun setConversationAwareness(enabled: Boolean): ByteArray = byteArrayOf(
-        0x04, 0x00, 0x04, 0x00,
-        0x09, 0x00, 0x28, if (enabled) 0x01 else 0x02,
-        0x00, 0x00, 0x00,
-    )
+    fun setConversationAwareness(enabled: Boolean): ByteArray =
+        controlCommand(SUB_CONVERSATION_AWARENESS, if (enabled) 0x01 else 0x02)
 
-    fun setAdaptiveNoiseLevel(level: Int): ByteArray = byteArrayOf(
+    fun setAdaptiveNoiseLevel(level: Int): ByteArray =
+        controlCommand(SUB_ADAPTIVE_LEVEL, level.coerceIn(0, 100).toByte())
+
+    fun setAllowOff(enabled: Boolean): ByteArray =
+        controlCommand(SUB_ALLOW_OFF, if (enabled) 0x01 else 0x02)
+
+    private fun controlCommand(subOpcode: Int, value: Byte): ByteArray = byteArrayOf(
         0x04, 0x00, 0x04, 0x00,
-        0x09, 0x00, 0x2E, level.coerceIn(0, 100).toByte(),
+        0x09, 0x00, subOpcode.toByte(), value,
         0x00, 0x00, 0x00,
     )
 
     fun parseInbound(frame: ByteArray): AapEvent {
-        if (frame.size >= 4 && matchesPrefix(frame, HANDSHAKE_ACK_PREFIX)) {
+        if (frame.size >= HANDSHAKE_ACK_PREFIX.size && matchesPrefix(frame, HANDSHAKE_ACK_PREFIX)) {
             return AapEvent.HandshakeAck
         }
         if (frame.size < 6 || !matchesPrefix(frame, HEADER)) {
@@ -100,10 +147,11 @@ object AapPackets {
         }
 
         return when (opcode) {
-            0x04 -> parseBatteryUpdate(frame)
-            0x06 -> parseEarDetection(frame)
-            0x09 -> parseControlSetting(frame)
-            0x1D -> parseMetadata(frame)
+            OPCODE_BATTERY -> parseBatteryUpdate(frame)
+            OPCODE_EAR_DETECTION -> parseEarDetection(frame)
+            OPCODE_PRIMARY_POD -> parsePrimaryPod(frame)
+            OPCODE_CONTROL -> parseControlSetting(frame)
+            OPCODE_METADATA -> parseMetadata(frame)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
@@ -125,17 +173,17 @@ object AapPackets {
             val rawLevel = frame[offset + 2].toInt() and 0xFF
             val rawStatus = frame[offset + 3].toInt() and 0xFF
 
-            val disconnected = rawStatus == 0x04 || rawLevel > 100
+            val disconnected = rawStatus == BATTERY_STATUS_DISCONNECTED || rawLevel > 100
             val reading = BatteryReading(
                 level = if (disconnected) null else rawLevel,
-                isCharging = rawStatus == 0x01,
+                isCharging = !disconnected && rawStatus == BATTERY_STATUS_CHARGING,
                 source = TelemetrySource.AAP_EXACT,
             )
 
             when (componentId) {
-                0x02 -> right = reading
-                0x04 -> left = reading
-                0x08 -> case = reading
+                COMPONENT_RIGHT -> right = reading
+                COMPONENT_LEFT -> left = reading
+                COMPONENT_CASE -> case = reading
             }
         }
 
@@ -147,6 +195,17 @@ object AapPackets {
         val primary = byteToEarPlacement(frame[6].toInt() and 0xFF)
         val secondary = byteToEarPlacement(frame[7].toInt() and 0xFF)
         return AapEvent.EarDetectionUpdate(primary = primary, secondary = secondary)
+    }
+
+    private fun parsePrimaryPod(frame: ByteArray): AapEvent {
+        if (frame.size < 7) return AapEvent.RawUnknown(toHexString(frame))
+        // 0x00 / 0x01 in primary pod change notifications indicate Left vs Right primary
+        val raw = frame[6].toInt() and 0xFF
+        return when (raw) {
+            0x00, COMPONENT_LEFT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = true)
+            0x01, COMPONENT_RIGHT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = false)
+            else -> AapEvent.RawUnknown(toHexString(frame))
+        }
     }
 
     private fun byteToEarPlacement(value: Int): EarPlacement = when (value) {
@@ -163,13 +222,13 @@ object AapPackets {
         val valueInt = value.toInt() and 0xFF
 
         return when (subOpcode) {
-            0x0D -> ListeningMode.fromAapByte(value)
+            SUB_LISTENING_MODE -> ListeningMode.fromAapByte(value)
                 ?.let { AapEvent.ControlSettingUpdate.Mode(it) }
                 ?: AapEvent.RawUnknown(toHexString(frame))
 
-            0x1B -> AapEvent.ControlSettingUpdate.OneBudAnc(enabled = valueInt == 0x01)
-            0x28 -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = valueInt == 0x01)
-            0x2E -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = valueInt.coerceIn(0, 100))
+            SUB_ONE_BUD_ANC -> AapEvent.ControlSettingUpdate.OneBudAnc(enabled = valueInt == 0x01)
+            SUB_CONVERSATION_AWARENESS -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = valueInt == 0x01)
+            SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = valueInt.coerceIn(0, 100))
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
@@ -188,6 +247,18 @@ object AapPackets {
         }
         if (current.length >= 2) strings += current.toString()
         return AapEvent.MetadataUpdate(strings)
+    }
+
+    fun parseHexString(input: String): ByteArray? {
+        val cleaned = input.filterNot { it.isWhitespace() || it == ':' || it == '-' }
+        if (cleaned.isEmpty() || cleaned.length % 2 != 0) return null
+        val result = ByteArray(cleaned.length / 2)
+        for (i in result.indices) {
+            val hi = cleaned[i * 2].digitToIntOrNull(16) ?: return null
+            val lo = cleaned[i * 2 + 1].digitToIntOrNull(16) ?: return null
+            result[i] = ((hi shl 4) or lo).toByte()
+        }
+        return result
     }
 
     private fun matchesPrefix(frame: ByteArray, prefix: ByteArray): Boolean {
