@@ -21,7 +21,28 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicLong
+
+internal suspend fun readL2capFrames(
+    input: InputStream,
+    shouldContinue: () -> Boolean,
+    onFrame: suspend (ByteArray) -> Unit,
+    onEof: suspend () -> Unit,
+) {
+    val buffer = ByteArray(1024)
+    while (shouldContinue()) {
+        val bytesRead = input.read(buffer)
+        // Android 17 returns -1 cleanly on socket close instead of only throwing IOException.
+        if (bytesRead == -1) {
+            onEof()
+            break
+        }
+        if (bytesRead > 0) {
+            onFrame(buffer.copyOf(bytesRead))
+        }
+    }
+}
 
 /**
  * Android Classic L2CAP (PSM 0x1001) transport adapter with generation-scoped socket lifecycle,
@@ -141,21 +162,15 @@ class AndroidL2capAapTransport(
     }
 
     private suspend fun readLoop(activeSocket: BluetoothSocket, myAttempt: Long) {
-        val buffer = ByteArray(1024)
         var disconnectError: String? = null
         try {
             val input = activeSocket.inputStream
-            while (scope.isActive && attemptSeq.get() == myAttempt && activeSocket.isConnected) {
-                val bytesRead = input.read(buffer)
-                // Android 17 returns -1 cleanly on socket close instead of only throwing IOException.
-                if (bytesRead == -1) {
-                    _events.emit(AapTransportEvent.Log(LogDirection.SYS, "L2CAP stream reached EOF (-1)"))
-                    break
-                }
-                if (bytesRead > 0) {
-                    _events.emit(AapTransportEvent.Frame(buffer.copyOf(bytesRead)))
-                }
-            }
+            readL2capFrames(
+                input = input,
+                shouldContinue = { scope.isActive && attemptSeq.get() == myAttempt && activeSocket.isConnected },
+                onFrame = { frame -> _events.emit(AapTransportEvent.Frame(frame)) },
+                onEof = { _events.emit(AapTransportEvent.Log(LogDirection.SYS, "L2CAP stream reached EOF (-1)")) },
+            )
         } catch (ce: CancellationException) {
             throw ce
         } catch (ioe: IOException) {

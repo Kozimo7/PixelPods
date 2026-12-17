@@ -9,6 +9,7 @@ local.properties
 *.iml
 *.apk
 *.aab
+*.idsig
 .DS_Store
 Thumbs.db
 
