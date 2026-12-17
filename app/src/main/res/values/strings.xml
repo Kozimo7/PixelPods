@@ -4,4 +4,6 @@
     <string name="qs_tile_label">AirPods Mode</string>
     <string name="notification_channel_name">AirPods Connection Status</string>
     <string name="notification_channel_desc">Shows live AirPods battery and active noise control mode while connected.</string>
+    <string name="alert_channel_name">Low Battery Alerts</string>
+    <string name="alert_channel_desc">Alerts once when an earbud or charging case drops to 15%.</string>
 </resources>

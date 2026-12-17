@@ -38,6 +38,7 @@ class PixelPodsService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
+    private var alertJob: Job? = null
     private var bleScanner: BleContinuityScanner? = null
 
     @Volatile
@@ -122,6 +123,14 @@ class PixelPodsService : Service() {
                     }
                 }
         }
+
+        alertJob = scope.launch {
+            repo.lowBatteryAlerts.collect { alert ->
+                if (BluetoothPermissions.hasNotifications(this@PixelPodsService)) {
+                    postLowBatteryNotification(alert)
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -164,6 +173,7 @@ class PixelPodsService : Service() {
     override fun onDestroy() {
         foregroundStarted = false
         stateJob?.cancel()
+        alertJob?.cancel()
         bleScanner?.stop()
         runCatching { unregisterReceiver(btReceiver) }
         scope.cancel()
@@ -183,17 +193,48 @@ class PixelPodsService : Service() {
 
     private fun ensureChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.notification_channel_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = getString(R.string.notification_channel_desc)
-            setShowBadge(false)
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val statusChannel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.notification_channel_desc)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(statusChannel)
         }
-        manager.createNotificationChannel(channel)
+        if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+            val alertChannel = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                getString(R.string.alert_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = getString(R.string.alert_channel_desc)
+            }
+            manager.createNotificationChannel(alertChannel)
+        }
+    }
+
+    private fun postLowBatteryNotification(alert: com.pixelpods.app.protocol.LowBatteryAlert) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            10 + alert.component.ordinal,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_pixelpods)
+            .setContentTitle("${alert.component.label} battery low")
+            .setContentText("${alert.level}% remaining")
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(ALERT_NOTIFICATION_BASE_ID + alert.component.ordinal, notification)
     }
 
     private fun buildNotification(proj: NotificationProjection): Notification {
@@ -292,7 +333,9 @@ class PixelPodsService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "pixelpods_status"
+        private const val ALERT_CHANNEL_ID = "pixelpods_alerts"
         private const val NOTIFICATION_ID = 1001
+        private const val ALERT_NOTIFICATION_BASE_ID = 2000
         private const val ACTION_SET_LISTENING_MODE = "com.pixelpods.app.action.SET_LISTENING_MODE"
         private const val EXTRA_MODE_BYTE = "mode_byte"
 

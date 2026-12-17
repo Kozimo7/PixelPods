@@ -10,13 +10,17 @@ import com.pixelpods.app.bluetooth.AapTransport
 import com.pixelpods.app.bluetooth.AapTransportEvent
 import com.pixelpods.app.bluetooth.AndroidAudioMediaAdapter
 import com.pixelpods.app.bluetooth.AndroidBluetoothProfileAdapter
+import com.pixelpods.app.bluetooth.AndroidFindBudsPlayer
 import com.pixelpods.app.bluetooth.AndroidL2capAapTransport
 import com.pixelpods.app.bluetooth.BluetoothPermissions
 import com.pixelpods.app.bluetooth.BluetoothProfilePort
 import com.pixelpods.app.bluetooth.CompanionLinkManager
+import com.pixelpods.app.bluetooth.FindBudsPort
 import com.pixelpods.app.bluetooth.MediaControlPort
 import com.pixelpods.app.bluetooth.PixelPodsService
 import com.pixelpods.app.model.BondedDeviceSummary
+import com.pixelpods.app.model.EarPlacement
+import com.pixelpods.app.model.FindBudsTarget
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.LogDirection
 import com.pixelpods.app.model.PodsAction
@@ -28,9 +32,12 @@ import com.pixelpods.app.protocol.AapEvent
 import com.pixelpods.app.protocol.AapPackets
 import com.pixelpods.app.protocol.AutomationEffect
 import com.pixelpods.app.protocol.AutomationEngine
+import com.pixelpods.app.protocol.BatteryAlertEngine
+import com.pixelpods.app.protocol.BatteryAlertState
 import com.pixelpods.app.protocol.BleContinuitySnapshot
 import com.pixelpods.app.protocol.EarAutomationState
 import com.pixelpods.app.protocol.LidAutomationState
+import com.pixelpods.app.protocol.LowBatteryAlert
 import com.pixelpods.app.protocol.PodsSessionEngine
 import com.pixelpods.app.protocol.SessionEffect
 import com.pixelpods.app.protocol.SessionInput
@@ -38,8 +45,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -51,6 +61,7 @@ class PodsRepository(
     private val aapTransport: AapTransport = AndroidL2capAapTransport(context),
     private val mediaControlPort: MediaControlPort = AndroidAudioMediaAdapter(context),
     private val bluetoothProfilePort: BluetoothProfilePort = AndroidBluetoothProfileAdapter(context),
+    private val findBudsPort: FindBudsPort = AndroidFindBudsPlayer(),
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     hiddenApiBypassStatus: String = "Active",
 ) {
@@ -76,8 +87,12 @@ class PodsRepository(
     private val _protocolLog = MutableStateFlow<List<ProtocolLogEntry>>(emptyList())
     val protocolLog: StateFlow<List<ProtocolLogEntry>> = _protocolLog.asStateFlow()
 
+    private val _lowBatteryAlerts = MutableSharedFlow<LowBatteryAlert>(extraBufferCapacity = 16)
+    val lowBatteryAlerts: SharedFlow<LowBatteryAlert> = _lowBatteryAlerts.asSharedFlow()
+
     private var earAutomationState = EarAutomationState()
     private var lidAutomationState = LidAutomationState()
+    private var batteryAlertState = BatteryAlertState()
 
     init {
         scope.launch {
@@ -97,10 +112,7 @@ class PodsRepository(
                 description = "Set Mode: ${action.mode.label}",
                 optimisticUpdate = { copy(listeningMode = action.mode) },
             )
-            PodsAction.CycleListeningMode -> {
-                val nextMode = nextListeningMode()
-                dispatch(PodsAction.SetListeningMode(nextMode))
-            }
+            PodsAction.CycleListeningMode -> dispatch(PodsAction.SetListeningMode(nextListeningMode()))
             is PodsAction.SetOneBudAnc -> {
                 updatePreferences { it.copy(oneBudAncEnabled = action.enabled) }
                 if (_uiState.value.telemetry.isAapConnected) {
@@ -142,6 +154,77 @@ class PodsRepository(
             is PodsAction.SetAutoResumeGrace -> updatePreferences { it.copy(autoResumeGrace = action.grace) }
             is PodsAction.SetAutoConnectOnLidOpen -> updatePreferences {
                 it.copy(autoConnectOnLidOpen = action.enabled)
+            }
+            is PodsAction.SetPressHoldModes -> {
+                if (action.modes.size >= 2) {
+                    sendAapCommand(
+                        bytes = AapPackets.setPressHoldModes(action.modes),
+                        description = "Set Press & Hold: ${action.modes.joinToString("/") { it.label }}",
+                        optimisticUpdate = { copy(pressHoldModes = action.modes) },
+                    )
+                }
+            }
+            is PodsAction.SetSwipeVolume -> sendAapCommand(
+                bytes = AapPackets.setSwipeVolume(action.enabled),
+                description = "Set Swipe Volume: ${action.enabled}",
+                optimisticUpdate = { copy(swipeVolumeEnabled = action.enabled) },
+            )
+            is PodsAction.SetPressSpeed -> sendAapCommand(
+                bytes = AapPackets.setPressSpeed(action.speed),
+                description = "Set Press Speed: ${action.speed.label}",
+                optimisticUpdate = { copy(pressSpeed = action.speed) },
+            )
+            is PodsAction.SetHoldDuration -> sendAapCommand(
+                bytes = AapPackets.setHoldDuration(action.duration),
+                description = "Set Hold Duration: ${action.duration.label}",
+                optimisticUpdate = { copy(holdDuration = action.duration) },
+            )
+            is PodsAction.SetCallControls -> sendAapCommand(
+                bytes = AapPackets.setCallControls(action.muteAction, action.endAction),
+                description = "Set Call Controls: Mute=${action.muteAction.label}, End=${action.endAction.label}",
+                optimisticUpdate = {
+                    copy(muteCallAction = action.muteAction, endCallAction = action.endAction)
+                },
+            )
+            is PodsAction.SetMicMode -> sendAapCommand(
+                bytes = AapPackets.setMicMode(action.mode),
+                description = "Set Mic Mode: ${action.mode.label}",
+                optimisticUpdate = { copy(micMode = action.mode) },
+            )
+            is PodsAction.SetToneVolume -> {
+                val clamped = action.level.coerceIn(AapPackets.MIN_TONE_VOLUME, 100)
+                sendAapCommand(
+                    bytes = AapPackets.setToneVolume(clamped),
+                    description = "Set Tone Volume: $clamped%",
+                    optimisticUpdate = { copy(toneVolume = clamped) },
+                )
+            }
+            is PodsAction.SetCaseSounds -> sendAapCommand(
+                bytes = AapPackets.setCaseSounds(action.enabled),
+                description = "Set Case Sounds: ${action.enabled}",
+                optimisticUpdate = { copy(caseSoundsEnabled = action.enabled) },
+            )
+            is PodsAction.SetLowBatteryAlerts -> {
+                updatePreferences { it.copy(lowBatteryAlertsEnabled = action.enabled) }
+                if (!action.enabled) {
+                    batteryAlertState = BatteryAlertState()
+                }
+            }
+            is PodsAction.RenameAirPods -> {
+                val trimmed = action.newName.trim()
+                val packet = AapPackets.renameDevice(trimmed)
+                if (packet != null) {
+                    updatePreferences { it.copy(associatedName = trimmed) }
+                    sendAapCommand(
+                        bytes = packet,
+                        description = "Rename AirPods: $trimmed",
+                    )
+                }
+            }
+            is PodsAction.PlayFindSound -> startSafeFindSound(action.target)
+            PodsAction.StopFindSound -> stopFindSound()
+            PodsAction.DismissFindSoundNotice -> _uiState.update {
+                it.copy(telemetry = it.telemetry.copy(findSoundNotice = null))
             }
             PodsAction.ResendHandshake -> sendHandshakeSequence()
             is PodsAction.SendAllowOff -> sendAapCommand(
@@ -303,6 +386,8 @@ class PodsRepository(
         }
 
         val current = _uiState.value
+        evaluateBatteryAlerts(current.telemetry, current.preferences.lowBatteryAlertsEnabled)
+
         val lidResult = AutomationEngine.onBleLidState(
             state = lidAutomationState,
             isLidOpen = snapshot.isLidOpen,
@@ -327,6 +412,52 @@ class PodsRepository(
             "${entry.direction.name}: ${entry.summary}$hexSuffix"
         }
 
+    private fun startSafeFindSound(target: FindBudsTarget) {
+        val telemetry = _uiState.value.telemetry
+        val leftInEar = telemetry.leftPlacement == EarPlacement.IN_EAR
+        val rightInEar = telemetry.rightPlacement == EarPlacement.IN_EAR
+        val targetInEar = when (target) {
+            FindBudsTarget.LEFT -> leftInEar
+            FindBudsTarget.RIGHT -> rightInEar
+            FindBudsTarget.BOTH -> leftInEar || rightInEar
+        }
+
+        if (targetInEar) {
+            _uiState.update {
+                it.copy(
+                    telemetry = it.telemetry.copy(
+                        findSoundNotice = "Remove your AirPod from your ear before playing a chime",
+                    ),
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                telemetry = it.telemetry.copy(
+                    activeFindSoundTarget = target,
+                    findSoundNotice = null,
+                ),
+            )
+        }
+        appendLog(LogDirection.SYS, "Playing Find Buds chime (${target.label})")
+        findBudsPort.play(target) {
+            scope.launch {
+                _uiState.update {
+                    it.copy(telemetry = it.telemetry.copy(activeFindSoundTarget = null))
+                }
+            }
+        }
+    }
+
+    private fun stopFindSound() {
+        findBudsPort.stop()
+        _uiState.update {
+            it.copy(telemetry = it.telemetry.copy(activeFindSoundTarget = null))
+        }
+    }
+
     private fun selectDeviceAndConnect(address: String, name: String) {
         updatePreferences { it.copy(associatedAddress = address, associatedName = name) }
         _uiState.update {
@@ -349,6 +480,7 @@ class PodsRepository(
             AapTransportEvent.Connecting -> applySessionInput(SessionInput.TransportConnecting)
             is AapTransportEvent.Connected -> applySessionInput(SessionInput.TransportConnected(event.strategy))
             is AapTransportEvent.Disconnected -> {
+                stopFindSound()
                 earAutomationState = AutomationEngine.onDisconnected(earAutomationState)
                 applySessionInput(SessionInput.TransportDisconnected(event.error))
             }
@@ -378,7 +510,26 @@ class PodsRepository(
                     updatePreferences { it.copy(oneBudAncEnabled = event.enabled) }
                 }
 
+                is AapEvent.BatteryUpdate -> {
+                    evaluateBatteryAlerts(
+                        transition.telemetry,
+                        currentState.preferences.lowBatteryAlertsEnabled,
+                    )
+                }
+
                 is AapEvent.EarDetectionUpdate -> {
+                    // Auto-stop chime immediately if user places a bud in their ear.
+                    val activeTarget = transition.telemetry.activeFindSoundTarget
+                    if (activeTarget != null) {
+                        val inEarConflict = when (activeTarget) {
+                            FindBudsTarget.LEFT -> transition.telemetry.leftPlacement == EarPlacement.IN_EAR
+                            FindBudsTarget.RIGHT -> transition.telemetry.rightPlacement == EarPlacement.IN_EAR
+                            FindBudsTarget.BOTH -> transition.telemetry.leftPlacement == EarPlacement.IN_EAR ||
+                                transition.telemetry.rightPlacement == EarPlacement.IN_EAR
+                        }
+                        if (inEarConflict) stopFindSound()
+                    }
+
                     val result = AutomationEngine.onEarPlacementChanged(
                         state = earAutomationState,
                         left = transition.telemetry.leftPlacement,
@@ -423,6 +574,21 @@ class PodsRepository(
             }
         }
         return changed
+    }
+
+    private fun evaluateBatteryAlerts(telemetry: PodsTelemetry, enabled: Boolean) {
+        val result = BatteryAlertEngine.evaluate(
+            state = batteryAlertState,
+            left = telemetry.leftBattery,
+            right = telemetry.rightBattery,
+            case = telemetry.caseBattery,
+            enabled = enabled,
+        )
+        batteryAlertState = result.state
+        result.alerts.forEach { alert ->
+            appendLog(LogDirection.SYS, "Low battery alert: ${alert.component.label} (${alert.level}%)")
+            _lowBatteryAlerts.tryEmit(alert)
+        }
     }
 
     private fun sendHandshakeSequence() {
