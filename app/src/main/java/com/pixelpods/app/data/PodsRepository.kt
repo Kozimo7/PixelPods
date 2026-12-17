@@ -5,21 +5,32 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.IntentSender
+import android.os.SystemClock
 import com.pixelpods.app.bluetooth.AapTransport
 import com.pixelpods.app.bluetooth.AapTransportEvent
+import com.pixelpods.app.bluetooth.AndroidAudioMediaAdapter
+import com.pixelpods.app.bluetooth.AndroidBluetoothProfileAdapter
 import com.pixelpods.app.bluetooth.AndroidL2capAapTransport
 import com.pixelpods.app.bluetooth.BluetoothPermissions
+import com.pixelpods.app.bluetooth.BluetoothProfilePort
 import com.pixelpods.app.bluetooth.CompanionLinkManager
+import com.pixelpods.app.bluetooth.MediaControlPort
 import com.pixelpods.app.bluetooth.PixelPodsService
 import com.pixelpods.app.model.BondedDeviceSummary
+import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.LogDirection
 import com.pixelpods.app.model.PodsAction
 import com.pixelpods.app.model.PodsPreferences
 import com.pixelpods.app.model.PodsTelemetry
 import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.model.ProtocolLogEntry
+import com.pixelpods.app.protocol.AapEvent
 import com.pixelpods.app.protocol.AapPackets
+import com.pixelpods.app.protocol.AutomationEffect
+import com.pixelpods.app.protocol.AutomationEngine
 import com.pixelpods.app.protocol.BleContinuitySnapshot
+import com.pixelpods.app.protocol.EarAutomationState
+import com.pixelpods.app.protocol.LidAutomationState
 import com.pixelpods.app.protocol.PodsSessionEngine
 import com.pixelpods.app.protocol.SessionEffect
 import com.pixelpods.app.protocol.SessionInput
@@ -38,6 +49,9 @@ class PodsRepository(
     private val context: Context,
     private val preferencesStore: PreferencesStore = SharedPrefsStore(context),
     private val aapTransport: AapTransport = AndroidL2capAapTransport(context),
+    private val mediaControlPort: MediaControlPort = AndroidAudioMediaAdapter(context),
+    private val bluetoothProfilePort: BluetoothProfilePort = AndroidBluetoothProfileAdapter(context),
+    private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     hiddenApiBypassStatus: String = "Active",
 ) {
     private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
@@ -62,6 +76,9 @@ class PodsRepository(
     private val _protocolLog = MutableStateFlow<List<ProtocolLogEntry>>(emptyList())
     val protocolLog: StateFlow<List<ProtocolLogEntry>> = _protocolLog.asStateFlow()
 
+    private var earAutomationState = EarAutomationState()
+    private var lidAutomationState = LidAutomationState()
+
     init {
         scope.launch {
             aapTransport.events.collect { event ->
@@ -80,6 +97,10 @@ class PodsRepository(
                 description = "Set Mode: ${action.mode.label}",
                 optimisticUpdate = { copy(listeningMode = action.mode) },
             )
+            PodsAction.CycleListeningMode -> {
+                val nextMode = nextListeningMode()
+                dispatch(PodsAction.SetListeningMode(nextMode))
+            }
             is PodsAction.SetOneBudAnc -> {
                 updatePreferences { it.copy(oneBudAncEnabled = action.enabled) }
                 if (_uiState.value.telemetry.isAapConnected) {
@@ -94,6 +115,11 @@ class PodsRepository(
                     }
                 }
             }
+            is PodsAction.SetPersonalizedVolume -> sendAapCommand(
+                bytes = AapPackets.setPersonalizedVolume(action.enabled),
+                description = "Set Personalized Volume: ${action.enabled}",
+                optimisticUpdate = { copy(personalizedVolumeEnabled = action.enabled) },
+            )
             is PodsAction.SetConversationAwareness -> sendAapCommand(
                 bytes = AapPackets.setConversationAwareness(action.enabled),
                 description = "Set Conversation Awareness: ${action.enabled}",
@@ -107,6 +133,11 @@ class PodsRepository(
                     optimisticUpdate = { copy(adaptiveNoiseLevel = clamped) },
                 )
             }
+            is PodsAction.SetLoudSoundReduction -> sendAapCommand(
+                bytes = AapPackets.setLoudSoundReduction(action.enabled),
+                description = "Set Loud Sound Reduction: ${action.enabled}",
+                optimisticUpdate = { copy(loudSoundReductionEnabled = action.enabled) },
+            )
             is PodsAction.SetAutoPause -> updatePreferences { it.copy(autoPauseEnabled = action.enabled) }
             is PodsAction.SetAutoResumeGrace -> updatePreferences { it.copy(autoResumeGrace = action.grace) }
             is PodsAction.SetAutoConnectOnLidOpen -> updatePreferences {
@@ -127,6 +158,19 @@ class PodsRepository(
             }
             PodsAction.ClearLogs -> _protocolLog.value = emptyList()
         }
+    }
+
+    fun nextListeningMode(): ListeningMode {
+        val state = _uiState.value.telemetry
+        val caps = state.model.capabilities
+        val supported = buildList {
+            if (caps.supportsAnc) add(ListeningMode.ANC)
+            if (caps.supportsTransparency) add(ListeningMode.TRANSPARENCY)
+            if (caps.supportsAdaptiveAudio) add(ListeningMode.ADAPTIVE)
+            add(ListeningMode.OFF)
+        }
+        val idx = supported.indexOf(state.listeningMode)
+        return if (idx == -1) supported.first() else supported[(idx + 1) % supported.size]
     }
 
     fun refreshPermissionsAndDevices() {
@@ -249,13 +293,31 @@ class PodsRepository(
     }
 
     fun onBleSnapshot(snapshot: BleContinuitySnapshot, rssi: Int, hex: String) {
-        val accepted = applySessionInput(SessionInput.BleSnapshot(snapshot, rssi))
-        if (accepted || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM) {
+        val changed = applySessionInput(SessionInput.BleSnapshot(snapshot, rssi))
+        if (changed || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM) {
             appendLog(
                 LogDirection.BLE,
                 "${snapshot.model.displayName} (${snapshot.modelIdHex}) lid=${if (snapshot.isLidOpen) "open" else "closed"} rssi=$rssi",
                 hex,
             )
+        }
+
+        val current = _uiState.value
+        val lidResult = AutomationEngine.onBleLidState(
+            state = lidAutomationState,
+            isLidOpen = snapshot.isLidOpen,
+            rssi = rssi,
+            isAapConnected = current.telemetry.isAapConnected,
+            prefs = current.preferences,
+            nowMs = clockMs(),
+        )
+        lidAutomationState = lidResult.state
+        lidResult.effect?.let { effect ->
+            appendLog(LogDirection.SYS, "Auto-connect triggered (lid opened)")
+            bluetoothProfilePort.connectAudioProfiles(effect.address)
+            if (!aapTransport.isActiveOrConnecting) {
+                aapTransport.connect(effect.address)
+            }
         }
     }
 
@@ -286,7 +348,10 @@ class PodsRepository(
         when (event) {
             AapTransportEvent.Connecting -> applySessionInput(SessionInput.TransportConnecting)
             is AapTransportEvent.Connected -> applySessionInput(SessionInput.TransportConnected(event.strategy))
-            is AapTransportEvent.Disconnected -> applySessionInput(SessionInput.TransportDisconnected(event.error))
+            is AapTransportEvent.Disconnected -> {
+                earAutomationState = AutomationEngine.onDisconnected(earAutomationState)
+                applySessionInput(SessionInput.TransportDisconnected(event.error))
+            }
             is AapTransportEvent.Log -> appendLog(event.direction, event.summary, event.hex)
             is AapTransportEvent.Frame -> {
                 val parsed = AapPackets.parseInbound(event.bytes)
@@ -307,10 +372,40 @@ class PodsRepository(
         if (changed) {
             _uiState.update { it.copy(telemetry = transition.telemetry) }
         }
-        if (input is SessionInput.InboundAapEvent &&
-            input.event is com.pixelpods.app.protocol.AapEvent.ControlSettingUpdate.OneBudAnc
-        ) {
-            updatePreferences { it.copy(oneBudAncEnabled = input.event.enabled) }
+        if (input is SessionInput.InboundAapEvent) {
+            when (val event = input.event) {
+                is AapEvent.ControlSettingUpdate.OneBudAnc -> {
+                    updatePreferences { it.copy(oneBudAncEnabled = event.enabled) }
+                }
+
+                is AapEvent.EarDetectionUpdate -> {
+                    val result = AutomationEngine.onEarPlacementChanged(
+                        state = earAutomationState,
+                        left = transition.telemetry.leftPlacement,
+                        right = transition.telemetry.rightPlacement,
+                        prefs = currentState.preferences,
+                        isMusicActive = mediaControlPort.isMusicActive(),
+                        isInCall = mediaControlPort.isInCall(),
+                        nowMs = clockMs(),
+                    )
+                    earAutomationState = result.state
+                    when (result.effect) {
+                        AutomationEffect.PauseMedia -> {
+                            mediaControlPort.pauseMedia()
+                            appendLog(LogDirection.SYS, "Auto-paused media (bud removed)")
+                        }
+                        AutomationEffect.ResumeMedia -> {
+                            mediaControlPort.resumeMedia()
+                            appendLog(LogDirection.SYS, "Auto-resumed media (within grace)")
+                        }
+                        is AutomationEffect.AutoConnectAudio,
+                        null,
+                        -> Unit
+                    }
+                }
+
+                else -> Unit
+            }
         }
         if (transition.effects.isNotEmpty()) {
             scope.launch {

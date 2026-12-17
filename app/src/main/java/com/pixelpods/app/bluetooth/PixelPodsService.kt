@@ -20,7 +20,9 @@ import com.pixelpods.app.PixelPodsApp
 import com.pixelpods.app.R
 import com.pixelpods.app.model.BatteryReading
 import com.pixelpods.app.model.ConnectionStatus
+import com.pixelpods.app.model.HeadphoneCapabilities
 import com.pixelpods.app.model.ListeningMode
+import com.pixelpods.app.model.PodsAction
 import com.pixelpods.app.model.PodsUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +114,8 @@ class PixelPodsService : Service() {
                         bleScanner?.start(lowPower = true)
                     }
 
+                    PixelPodsTileService.requestUpdate(this@PixelPodsService)
+
                     if (foregroundStarted && BluetoothPermissions.hasConnect(this@PixelPodsService)) {
                         getSystemService(NotificationManager::class.java)
                             ?.notify(NOTIFICATION_ID, buildNotification(proj))
@@ -127,6 +131,13 @@ class PixelPodsService : Service() {
         }
 
         val repo = (application as PixelPodsApp).repository
+        if (intent?.action == ACTION_SET_LISTENING_MODE) {
+            val modeByte = intent.getByteExtra(EXTRA_MODE_BYTE, 0)
+            ListeningMode.fromAapByte(modeByte)?.let { mode ->
+                repo.dispatch(PodsAction.SetListeningMode(mode))
+            }
+        }
+
         val projection = NotificationProjection.from(repo.uiState.value)
 
         try {
@@ -206,7 +217,7 @@ class PixelPodsService : Service() {
         val right = proj.right.clampedLevel?.let { "R $it%" } ?: "R --"
         val casePct = proj.case.clampedLevel?.let { "Case $it%" } ?: "Case --"
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_pixelpods)
             .setContentTitle(title)
             .setContentText("$left  ·  $right  ·  $casePct")
@@ -214,7 +225,45 @@ class PixelPodsService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
-            .build()
+
+        if (proj.isAapConnected) {
+            val actionModes = quickActionModes(proj.listeningMode, proj.capabilities)
+            actionModes.forEach { mode ->
+                val actionLabel = when (mode) {
+                    ListeningMode.ANC -> "ANC"
+                    ListeningMode.TRANSPARENCY -> "Transparent"
+                    ListeningMode.ADAPTIVE -> "Adaptive"
+                    ListeningMode.OFF -> "Off"
+                }
+                val actionIntent = Intent(this, PixelPodsService::class.java).apply {
+                    action = ACTION_SET_LISTENING_MODE
+                    putExtra(EXTRA_MODE_BYTE, mode.aapByte)
+                }
+                val pending = PendingIntent.getService(
+                    this,
+                    mode.aapByte.toInt(),
+                    actionIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(0, actionLabel, pending)
+            }
+        }
+
+        return builder.build()
+    }
+
+    private fun quickActionModes(
+        current: ListeningMode,
+        caps: HeadphoneCapabilities,
+    ): List<ListeningMode> {
+        val candidates = buildList {
+            if (caps.supportsAnc) add(ListeningMode.ANC)
+            if (caps.supportsTransparency) add(ListeningMode.TRANSPARENCY)
+            if (caps.supportsAdaptiveAudio) add(ListeningMode.ADAPTIVE)
+            add(ListeningMode.OFF)
+        }
+        val filtered = candidates.filter { it != current }
+        return if (filtered.size <= 3) filtered else filtered.take(3)
     }
 
     private data class NotificationProjection(
@@ -222,6 +271,7 @@ class PixelPodsService : Service() {
         val status: ConnectionStatus,
         val isAapConnected: Boolean,
         val listeningMode: ListeningMode,
+        val capabilities: HeadphoneCapabilities,
         val left: BatteryReading,
         val right: BatteryReading,
         val case: BatteryReading,
@@ -232,6 +282,7 @@ class PixelPodsService : Service() {
                 status = state.telemetry.status,
                 isAapConnected = state.telemetry.isAapConnected,
                 listeningMode = state.telemetry.listeningMode,
+                capabilities = state.telemetry.model.capabilities,
                 left = state.telemetry.leftBattery,
                 right = state.telemetry.rightBattery,
                 case = state.telemetry.caseBattery,
@@ -242,6 +293,8 @@ class PixelPodsService : Service() {
     companion object {
         private const val CHANNEL_ID = "pixelpods_status"
         private const val NOTIFICATION_ID = 1001
+        private const val ACTION_SET_LISTENING_MODE = "com.pixelpods.app.action.SET_LISTENING_MODE"
+        private const val EXTRA_MODE_BYTE = "mode_byte"
 
         fun startIfPermitted(context: Context) {
             if (!BluetoothPermissions.hasConnect(context)) return
