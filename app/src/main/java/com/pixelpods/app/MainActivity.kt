@@ -12,6 +12,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.pixelpods.app.bluetooth.BluetoothPermissions
+import com.pixelpods.app.ui.screens.AudioDeviceScreen
+import com.pixelpods.app.ui.screens.ControlsScreen
 import com.pixelpods.app.ui.screens.HomeScreen
 import com.pixelpods.app.ui.screens.ProtocolLabScreen
 import com.pixelpods.app.ui.theme.PixelPodsTheme
@@ -57,7 +59,25 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             onRequestPermissions = ::requestRequiredPermissions,
                             onAction = repo::dispatch,
+                            onOpenControls = { navController.navigate(ROUTE_CONTROLS) },
+                            onOpenAudioDevice = { navController.navigate(ROUTE_AUDIO_DEVICE) },
                             onOpenProtocolLab = { navController.navigate(ROUTE_PROTOCOL_LAB) },
+                        )
+                    }
+
+                    composable(ROUTE_CONTROLS) {
+                        ControlsScreen(
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onAction = repo::dispatch,
+                        )
+                    }
+
+                    composable(ROUTE_AUDIO_DEVICE) {
+                        AudioDeviceScreen(
+                            uiState = uiState,
+                            onBack = { navController.popBackStack() },
+                            onAction = repo::dispatch,
                         )
                     }
 
@@ -102,6 +122,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val ROUTE_HOME = "home"
+        const val ROUTE_CONTROLS = "controls"
+        const val ROUTE_AUDIO_DEVICE = "audio_device"
         const val ROUTE_PROTOCOL_LAB = "protocol_lab"
         const val KEY_PENDING_CDM_ADDRESS = "pending_cdm_address"
     }

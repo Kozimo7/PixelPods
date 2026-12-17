@@ -70,6 +70,8 @@ fun HomeScreen(
     uiState: PodsUiState,
     onRequestPermissions: () -> Unit,
     onAction: (PodsAction) -> Unit,
+    onOpenControls: () -> Unit,
+    onOpenAudioDevice: () -> Unit,
     onOpenProtocolLab: () -> Unit,
 ) {
     val telemetry = uiState.telemetry
@@ -391,6 +393,68 @@ fun HomeScreen(
                                 },
                                 headlineContent = { Text("Auto play & pause") },
                                 supportingContent = { Text(autoSummary) },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = PixelPodsIcons.ChevronRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ),
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                            ListItem(
+                                modifier = Modifier.clickable(onClick = onOpenControls),
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = PixelPodsIcons.TouchApp,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                headlineContent = { Text("Controls & gestures") },
+                                supportingContent = {
+                                    Text(
+                                        buildString {
+                                            append("Press & hold")
+                                            if (capabilities.supportsStemSwipeVolume) {
+                                                append(" · Swipe volume ")
+                                                append(if (telemetry.swipeVolumeEnabled) "on" else "off")
+                                            }
+                                        },
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = PixelPodsIcons.ChevronRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ),
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                            ListItem(
+                                modifier = Modifier.clickable(onClick = onOpenAudioDevice),
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = PixelPodsIcons.VolumeUp,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                headlineContent = { Text("Audio & device") },
+                                supportingContent = {
+                                    Text("Mic ${telemetry.micMode.label} · Find buds · Rename")
+                                },
                                 trailingContent = {
                                     Icon(
                                         imageVector = PixelPodsIcons.ChevronRight,

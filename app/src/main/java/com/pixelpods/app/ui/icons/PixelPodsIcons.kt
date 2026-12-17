@@ -291,4 +291,83 @@ object PixelPodsIcons {
             }
         }
     }
+
+    val TouchApp: ImageVector by lazy {
+        icon("TouchApp") {
+            strokePath {
+                moveTo(12f, 11f)
+                verticalLineTo(5.5f)
+                curveTo(12f, 4.4f, 12.9f, 3.5f, 14f, 3.5f)
+                curveTo(15.1f, 3.5f, 16f, 4.4f, 16f, 5.5f)
+                verticalLineTo(12f)
+                moveTo(16f, 10.5f)
+                curveTo(16f, 9.7f, 16.7f, 9f, 17.5f, 9f)
+                curveTo(18.3f, 9f, 19f, 9.7f, 19f, 10.5f)
+                verticalLineTo(16f)
+                curveTo(19f, 18.8f, 16.8f, 21f, 14f, 21f)
+                horizontalLineTo(11.5f)
+                curveTo(9.8f, 21f, 8.2f, 20f, 7.4f, 18.5f)
+                lineTo(5.5f, 14.8f)
+                curveTo(5.1f, 14f, 5.5f, 13.1f, 6.3f, 12.8f)
+                curveTo(7f, 12.5f, 7.8f, 12.9f, 8.2f, 13.6f)
+                lineTo(9.5f, 15.5f)
+                verticalLineTo(11f)
+            }
+        }
+    }
+
+    val VolumeUp: ImageVector by lazy {
+        icon("VolumeUp") {
+            strokePath {
+                moveTo(4f, 10f)
+                horizontalLineTo(8f)
+                lineTo(13f, 5.5f)
+                verticalLineTo(18.5f)
+                lineTo(8f, 14f)
+                horizontalLineTo(4f)
+                close()
+                moveTo(16.5f, 9f)
+                curveTo(17.8f, 10.5f, 17.8f, 13.5f, 16.5f, 15f)
+                moveTo(19f, 6.5f)
+                curveTo(21.2f, 9.5f, 21.2f, 14.5f, 19f, 17.5f)
+            }
+        }
+    }
+
+    val Mic: ImageVector by lazy {
+        icon("Mic") {
+            strokePath {
+                moveTo(12f, 4f)
+                curveTo(10.3f, 4f, 9f, 5.3f, 9f, 7f)
+                verticalLineTo(11f)
+                curveTo(9f, 12.7f, 10.3f, 14f, 12f, 14f)
+                curveTo(13.7f, 14f, 15f, 12.7f, 15f, 11f)
+                verticalLineTo(7f)
+                curveTo(15f, 5.3f, 13.7f, 4f, 12f, 4f)
+                close()
+                moveTo(6f, 11f)
+                curveTo(6f, 14.3f, 8.7f, 17f, 12f, 17f)
+                curveTo(15.3f, 17f, 18f, 14.3f, 18f, 11f)
+                moveTo(12f, 17f)
+                verticalLineTo(20.5f)
+                moveTo(9f, 20.5f)
+                horizontalLineTo(15f)
+            }
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        icon("Edit") {
+            strokePath {
+                moveTo(4f, 16.5f)
+                verticalLineTo(20f)
+                horizontalLineTo(7.5f)
+                lineTo(18.5f, 9f)
+                lineTo(15f, 5.5f)
+                close()
+                moveTo(13.2f, 7.3f)
+                lineTo(16.7f, 10.8f)
+            }
+        }
+    }
 }
