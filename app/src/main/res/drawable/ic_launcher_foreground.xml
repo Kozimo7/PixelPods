@@ -4,7 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Concentric acoustic arc above buds inside 66dp safe zone -->
+    <path
+        android:pathData="M43,31C46.2,28.5 50,27.2 54,27.2C58,27.2 61.8,28.5 65,31"
+        android:strokeWidth="2.4"
+        android:strokeColor="#A3C9FF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M47,35.5C49,34.1 51.4,33.4 54,33.4C56.6,33.4 59,34.1 61,35.5"
+        android:strokeWidth="2.2"
+        android:strokeColor="#D3E4FF"
+        android:strokeLineCap="round" />
+    <!-- Left AirPod Pro 3 silhouette -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M34,36C29.58,36 26,39.58 26,44C26,48.42 29.58,52 34,52H37V71C37,72.66 38.34,74 40,74C41.66,74 43,72.66 43,71V44C43,39.58 39.42,36 35,36H34ZM74,36H73C68.58,36 65,39.58 65,44V71C65,72.66 66.34,74 68,74C69.66,74 71,72.66 71,71V52H74C78.42,52 82,48.42 82,44C82,39.58 78.42,36 74,36ZM49,54C49,51.79 50.79,50 53,50H55C57.21,50 59,51.79 59,54C59,56.21 57.21,58 55,58H53C50.79,58 49,56.21 49,54Z" />
+        android:pathData="M37.5,39.5C32.25,39.5 28,43.75 28,49C28,54.25 32.25,58.5 37.5,58.5H40.5V74.5C40.5,76.43 42.07,78 44,78C45.93,78 47.5,76.43 47.5,74.5V48.5C47.5,43.53 43.47,39.5 38.5,39.5H37.5Z" />
+    <!-- Right AirPod Pro 3 silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70.5,39.5H69.5C64.53,39.5 60.5,43.53 60.5,48.5V74.5C60.5,76.43 62.07,78 64,78C65.93,78 67.5,76.43 67.5,74.5V58.5H70.5C75.75,58.5 80,54.25 80,49C80,43.75 75.75,39.5 70.5,39.5Z" />
+    <!-- Subtle stem sensor accent -->
+    <path
+        android:fillColor="#A3C9FF"
+        android:pathData="M42.5,63.5H45.5V70.5H42.5Z M62.5,63.5H65.5V70.5H62.5Z" />
 </vector>
