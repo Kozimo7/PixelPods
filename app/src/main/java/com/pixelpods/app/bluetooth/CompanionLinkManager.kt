@@ -6,11 +6,10 @@ import android.companion.BluetoothDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.content.Context
 import android.content.IntentSender
-import android.os.Build
 
 /**
  * Wraps Android 17 CompanionDeviceManager so the system recognizes PixelPods as the
- * companion for the user's AirPods and preserves background connectedDevice privileges.
+ * companion for the user's AirPods and wakes PixelPodsCompanionService on device presence.
  */
 object CompanionLinkManager {
 
@@ -22,6 +21,15 @@ object CompanionLinkManager {
         }
     }
 
+    @Suppress("DEPRECATION")
+    fun startObservingPresence(context: Context, address: String): Boolean {
+        val cdm = context.getSystemService(CompanionDeviceManager::class.java) ?: return false
+        return runCatching {
+            cdm.startObservingDevicePresence(address)
+            true
+        }.getOrDefault(false)
+    }
+
     fun requestAssociation(
         context: Context,
         deviceAddress: String,
@@ -30,6 +38,7 @@ object CompanionLinkManager {
         onFailure: (String) -> Unit,
     ) {
         if (isAssociated(context, deviceAddress)) {
+            startObservingPresence(context, deviceAddress)
             onAlreadyAssociated()
             return
         }
@@ -58,13 +67,6 @@ object CompanionLinkManager {
 
                 override fun onFailure(error: CharSequence?) {
                     onFailure(error?.toString() ?: "Association failed")
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onDeviceFound(chooserLauncher: IntentSender) {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                        onIntentSender(chooserLauncher)
-                    }
                 }
             },
         )

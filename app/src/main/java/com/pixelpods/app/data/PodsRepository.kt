@@ -5,102 +5,144 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.IntentSender
-import com.pixelpods.app.bluetooth.AapConnectionManager
-import com.pixelpods.app.bluetooth.AapListener
+import com.pixelpods.app.bluetooth.AapTransport
+import com.pixelpods.app.bluetooth.AapTransportEvent
+import com.pixelpods.app.bluetooth.AndroidL2capAapTransport
 import com.pixelpods.app.bluetooth.BluetoothPermissions
 import com.pixelpods.app.bluetooth.CompanionLinkManager
 import com.pixelpods.app.bluetooth.PixelPodsService
 import com.pixelpods.app.model.BondedDeviceSummary
-import com.pixelpods.app.model.ConnectionStatus
-import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.LogDirection
-import com.pixelpods.app.model.PodsState
+import com.pixelpods.app.model.PodsAction
+import com.pixelpods.app.model.PodsPreferences
+import com.pixelpods.app.model.PodsTelemetry
+import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.model.ProtocolLogEntry
-import com.pixelpods.app.protocol.AapEvent
 import com.pixelpods.app.protocol.AapPackets
 import com.pixelpods.app.protocol.BleContinuitySnapshot
+import com.pixelpods.app.protocol.PodsSessionEngine
+import com.pixelpods.app.protocol.SessionEffect
+import com.pixelpods.app.protocol.SessionInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
-class PodsRepository(private val context: Context) {
-
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class PodsRepository(
+    private val context: Context,
+    private val preferencesStore: PreferencesStore = SharedPrefsStore(context),
+    private val aapTransport: AapTransport = AndroidL2capAapTransport(context),
+    hiddenApiBypassStatus: String = "Active",
+) {
     private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val logIdSeq = AtomicLong(0)
 
-    private val _state = MutableStateFlow(loadInitialState())
-    val state: StateFlow<PodsState> = _state.asStateFlow()
+    private val initialPrefs = preferencesStore.load()
 
-    private val aapListener = object : AapListener {
-        override fun onConnecting() {
-            _state.update { it.copy(status = ConnectionStatus.CONNECTING_L2CAP, lastError = null) }
-        }
+    private val _uiState = MutableStateFlow(
+        PodsUiState(
+            hasBluetoothPermissions = BluetoothPermissions.hasAllBluetooth(context),
+            isCdmAssociated = CompanionLinkManager.isAssociated(context, initialPrefs.associatedAddress),
+            telemetry = PodsTelemetry(
+                hiddenApiBypassStatus = hiddenApiBypassStatus,
+                oneBudAncEnabled = initialPrefs.oneBudAncEnabled,
+            ),
+            preferences = initialPrefs,
+        ),
+    )
+    val uiState: StateFlow<PodsUiState> = _uiState.asStateFlow()
 
-        override fun onConnected(strategy: String) {
-            _state.update {
-                it.copy(
-                    status = ConnectionStatus.CONNECTED_AAP,
-                    l2capStrategy = strategy,
-                    lastError = null,
-                )
+    private val _protocolLog = MutableStateFlow<List<ProtocolLogEntry>>(emptyList())
+    val protocolLog: StateFlow<List<ProtocolLogEntry>> = _protocolLog.asStateFlow()
+
+    init {
+        scope.launch {
+            aapTransport.events.collect { event ->
+                handleTransportEvent(event)
             }
-        }
-
-        override fun onDisconnected(error: String?) {
-            _state.update { current ->
-                val nextStatus = if (error != null) ConnectionStatus.ERROR else ConnectionStatus.DISCONNECTED
-                current.copy(
-                    status = nextStatus,
-                    lastError = error,
-                )
-            }
-        }
-
-        override fun onEvent(event: AapEvent) {
-            handleAapEvent(event)
-        }
-
-        override fun onLog(direction: LogDirection, summary: String, hex: String) {
-            appendLog(direction, summary, hex)
         }
     }
 
-    private val aapManager = AapConnectionManager(context, aapListener)
-
-    private fun loadInitialState(): PodsState {
-        val address = prefs.getString(KEY_ADDRESS, null)
-        val name = prefs.getString(KEY_NAME, null)
-        return PodsState(
-            hasBluetoothPermissions = BluetoothPermissions.hasAllBluetooth(context),
-            hasNotificationPermission = BluetoothPermissions.hasNotifications(context),
-            associatedAddress = address,
-            associatedName = name,
-            isCdmAssociated = CompanionLinkManager.isAssociated(context, address),
-            oneBudAncEnabled = prefs.getBoolean(KEY_ONE_BUD_ANC, true),
-            autoPauseEnabled = prefs.getBoolean(KEY_AUTO_PAUSE, true),
-            autoResumeGraceSeconds = prefs.getInt(KEY_AUTO_RESUME_GRACE, 60),
-            autoConnectOnLidOpen = prefs.getBoolean(KEY_AUTO_CONNECT_LID, true),
-        )
+    fun dispatch(action: PodsAction) {
+        when (action) {
+            is PodsAction.SelectAndConnect -> selectDeviceAndConnect(action.address, action.name)
+            PodsAction.ConnectAssociated -> connectAssociatedDevice()
+            PodsAction.Disconnect -> aapTransport.disconnect()
+            is PodsAction.SetListeningMode -> sendAapCommand(
+                bytes = AapPackets.setListeningMode(action.mode),
+                description = "Set Mode: ${action.mode.label}",
+                optimisticUpdate = { copy(listeningMode = action.mode) },
+            )
+            is PodsAction.SetOneBudAnc -> {
+                updatePreferences { it.copy(oneBudAncEnabled = action.enabled) }
+                if (_uiState.value.telemetry.isAapConnected) {
+                    sendAapCommand(
+                        bytes = AapPackets.setOneBudAnc(action.enabled),
+                        description = "Set One-Bud ANC: ${action.enabled}",
+                        optimisticUpdate = { copy(oneBudAncEnabled = action.enabled) },
+                    )
+                } else {
+                    _uiState.update {
+                        it.copy(telemetry = it.telemetry.copy(oneBudAncEnabled = action.enabled))
+                    }
+                }
+            }
+            is PodsAction.SetConversationAwareness -> sendAapCommand(
+                bytes = AapPackets.setConversationAwareness(action.enabled),
+                description = "Set Conversation Awareness: ${action.enabled}",
+                optimisticUpdate = { copy(conversationAwarenessEnabled = action.enabled) },
+            )
+            is PodsAction.SetAdaptiveNoiseLevel -> {
+                val clamped = action.level.coerceIn(0, 100)
+                sendAapCommand(
+                    bytes = AapPackets.setAdaptiveNoiseLevel(clamped),
+                    description = "Set Adaptive Level: $clamped",
+                    optimisticUpdate = { copy(adaptiveNoiseLevel = clamped) },
+                )
+            }
+            is PodsAction.SetAutoPause -> updatePreferences { it.copy(autoPauseEnabled = action.enabled) }
+            is PodsAction.SetAutoResumeGrace -> updatePreferences { it.copy(autoResumeGrace = action.grace) }
+            is PodsAction.SetAutoConnectOnLidOpen -> updatePreferences {
+                it.copy(autoConnectOnLidOpen = action.enabled)
+            }
+            PodsAction.ResendHandshake -> sendHandshakeSequence()
+            is PodsAction.SendAllowOff -> sendAapCommand(
+                bytes = AapPackets.setAllowOff(action.enabled),
+                description = "Set Allow Off: ${action.enabled}",
+            )
+            is PodsAction.SendRawHex -> {
+                val parsed = AapPackets.parseHexString(action.hex)
+                if (parsed == null) {
+                    appendLog(LogDirection.ERR, "Invalid hex input: ${action.hex}")
+                } else {
+                    sendAapCommand(bytes = parsed, description = "Raw TX")
+                }
+            }
+            PodsAction.ClearLogs -> _protocolLog.value = emptyList()
+        }
     }
 
     fun refreshPermissionsAndDevices() {
         val hasBt = BluetoothPermissions.hasAllBluetooth(context)
-        val hasNotif = BluetoothPermissions.hasNotifications(context)
-        _state.update {
+        val address = _uiState.value.preferences.associatedAddress
+        _uiState.update {
             it.copy(
                 hasBluetoothPermissions = hasBt,
-                hasNotificationPermission = hasNotif,
-                isCdmAssociated = CompanionLinkManager.isAssociated(context, it.associatedAddress),
+                isCdmAssociated = CompanionLinkManager.isAssociated(context, address),
             )
         }
         if (hasBt) {
             refreshBondedDevices()
+            if (address != null && CompanionLinkManager.isAssociated(context, address)) {
+                CompanionLinkManager.startObservingPresence(context, address)
+            }
             PixelPodsService.startIfPermitted(context)
         }
     }
@@ -122,49 +164,26 @@ class PodsRepository(private val context: Context) {
             }
             .sortedByDescending { it.isLikelyAppleAudio }
 
-        val currentAddress = _state.value.associatedAddress
-        val autoPicked = if (currentAddress == null) bonded.firstOrNull { it.isLikelyAppleAudio } else null
+        val currentPrefs = _uiState.value.preferences
+        val autoPicked = if (currentPrefs.associatedAddress == null) {
+            bonded.firstOrNull { it.isLikelyAppleAudio }
+        } else {
+            null
+        }
+
         if (autoPicked != null) {
-            saveAssociatedDevice(autoPicked.address, autoPicked.name)
+            updatePreferences {
+                it.copy(associatedAddress = autoPicked.address, associatedName = autoPicked.name)
+            }
         }
 
-        _state.update { current ->
-            current.copy(
-                bondedDevices = bonded,
-                associatedAddress = current.associatedAddress ?: autoPicked?.address,
-                associatedName = current.associatedName ?: autoPicked?.name,
-                isCdmAssociated = CompanionLinkManager.isAssociated(
-                    context,
-                    current.associatedAddress ?: autoPicked?.address,
-                ),
-            )
-        }
-    }
-
-    @SuppressLint("MissingPermission")
-    fun selectDeviceAndConnect(address: String, name: String) {
-        saveAssociatedDevice(address, name)
-        _state.update {
+        val activeAddress = autoPicked?.address ?: currentPrefs.associatedAddress
+        _uiState.update {
             it.copy(
-                associatedAddress = address,
-                associatedName = name,
-                isCdmAssociated = CompanionLinkManager.isAssociated(context, address),
+                bondedDevices = bonded,
+                isCdmAssociated = CompanionLinkManager.isAssociated(context, activeAddress),
             )
         }
-        if (!BluetoothPermissions.hasConnect(context)) return
-        val device = bluetoothManager?.adapter?.getRemoteDevice(address) ?: return
-        PixelPodsService.startIfPermitted(context)
-        aapManager.connect(device)
-    }
-
-    fun connectAssociatedDevice() {
-        val address = _state.value.associatedAddress ?: return
-        val name = _state.value.associatedName ?: "AirPods Pro 3"
-        selectDeviceAndConnect(address, name)
-    }
-
-    fun disconnect() {
-        aapManager.disconnect(reason = null)
     }
 
     fun requestCompanionAssociation(
@@ -176,7 +195,10 @@ class PodsRepository(private val context: Context) {
             deviceAddress = address,
             onIntentSender = onIntentSender,
             onAlreadyAssociated = {
-                _state.update { it.copy(isCdmAssociated = true) }
+                val isForSelected = address.equals(_uiState.value.preferences.associatedAddress, ignoreCase = true)
+                _uiState.update {
+                    it.copy(isCdmAssociated = if (isForSelected) true else it.isCdmAssociated)
+                }
                 appendLog(LogDirection.SYS, "Already associated via CompanionDeviceManager")
             },
             onFailure = { err ->
@@ -186,200 +208,181 @@ class PodsRepository(private val context: Context) {
     }
 
     fun onCompanionAssociated(address: String) {
-        _state.update {
-            it.copy(isCdmAssociated = CompanionLinkManager.isAssociated(context, address))
+        CompanionLinkManager.startObservingPresence(context, address)
+        val selected = _uiState.value.preferences.associatedAddress
+        _uiState.update {
+            it.copy(isCdmAssociated = CompanionLinkManager.isAssociated(context, selected))
         }
-        appendLog(LogDirection.SYS, "CompanionDeviceManager association confirmed")
+        appendLog(LogDirection.SYS, "CompanionDeviceManager association & presence active")
+    }
+
+    fun onCompanionDevicePresenceChanged(address: String?, appeared: Boolean) {
+        appendLog(
+            LogDirection.SYS,
+            "CDM presence ${if (appeared) "appeared" else "disappeared"}",
+        )
+        if (appeared &&
+            address != null &&
+            address.equals(_uiState.value.preferences.associatedAddress, ignoreCase = true) &&
+            !aapTransport.isActiveOrConnecting
+        ) {
+            aapTransport.connect(address)
+        }
     }
 
     fun onAclConnected(device: BluetoothDevice?) {
         val address = device?.address ?: return
-        if (address.equals(_state.value.associatedAddress, ignoreCase = true) && !aapManager.isConnected) {
-            appendLog(LogDirection.SYS, "ACL connected for associated AirPods; opening AAP L2CAP")
-            aapManager.connect(device)
+        val selected = _uiState.value.preferences.associatedAddress ?: return
+        if (address.equals(selected, ignoreCase = true) && !aapTransport.isActiveOrConnecting) {
+            appendLog(LogDirection.SYS, "Classic ACL connected for associated AirPods; opening AAP L2CAP")
+            aapTransport.connect(address)
         }
     }
 
     fun onAclDisconnected(device: BluetoothDevice?) {
         val address = device?.address ?: return
-        if (address.equals(_state.value.associatedAddress, ignoreCase = true)) {
-            appendLog(LogDirection.SYS, "ACL disconnected")
-            aapManager.disconnect(reason = null)
+        val selected = _uiState.value.preferences.associatedAddress ?: return
+        if (address.equals(selected, ignoreCase = true)) {
+            appendLog(LogDirection.SYS, "Classic ACL disconnected")
+            aapTransport.disconnect()
         }
     }
 
-    fun onBleSnapshot(snapshot: BleContinuitySnapshot, hex: String) {
-        _state.update { current ->
-            val useBleTelemetry = !current.isAapConnected
-            val nextStatus = if (current.status == ConnectionStatus.DISCONNECTED) {
-                ConnectionStatus.BLE_NEARBY
-            } else {
-                current.status
-            }
-            current.copy(
-                model = snapshot.model,
-                detectedBleModelHex = snapshot.modelIdHex,
-                status = nextStatus,
-                isLidOpen = snapshot.isLidOpen,
-                leftBattery = if (useBleTelemetry) snapshot.leftBattery else current.leftBattery,
-                rightBattery = if (useBleTelemetry) snapshot.rightBattery else current.rightBattery,
-                caseBattery = if (useBleTelemetry) snapshot.caseBattery else current.caseBattery,
-                leftPlacement = if (useBleTelemetry) snapshot.leftPlacement else current.leftPlacement,
-                rightPlacement = if (useBleTelemetry) snapshot.rightPlacement else current.rightPlacement,
+    fun onBleSnapshot(snapshot: BleContinuitySnapshot, rssi: Int, hex: String) {
+        val accepted = applySessionInput(SessionInput.BleSnapshot(snapshot, rssi))
+        if (accepted || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM) {
+            appendLog(
+                LogDirection.BLE,
+                "${snapshot.model.displayName} (${snapshot.modelIdHex}) lid=${if (snapshot.isLidOpen) "open" else "closed"} rssi=$rssi",
+                hex,
             )
         }
-        appendLog(
-            LogDirection.BLE,
-            "${snapshot.model.displayName} (${snapshot.modelIdHex}) lid=${if (snapshot.isLidOpen) "open" else "closed"} rssi=${snapshot.rssi}",
-            hex,
-        )
-    }
-
-    fun setListeningMode(mode: ListeningMode) {
-        _state.update { it.copy(listeningMode = mode) }
-        scope.launch {
-            aapManager.sendPacket(AapPackets.setListeningMode(mode), "Set Mode: ${mode.label}")
-        }
-    }
-
-    fun setOneBudAnc(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ONE_BUD_ANC, enabled).apply()
-        _state.update { it.copy(oneBudAncEnabled = enabled) }
-        scope.launch {
-            aapManager.sendPacket(AapPackets.setOneBudAnc(enabled), "Set One-Bud ANC: $enabled")
-        }
-    }
-
-    fun setConversationAwareness(enabled: Boolean) {
-        _state.update { it.copy(conversationAwarenessEnabled = enabled) }
-        scope.launch {
-            aapManager.sendPacket(
-                AapPackets.setConversationAwareness(enabled),
-                "Set Conversation Awareness: $enabled",
-            )
-        }
-    }
-
-    fun setAdaptiveNoiseLevel(level: Int) {
-        val clamped = level.coerceIn(0, 100)
-        _state.update { it.copy(adaptiveNoiseLevel = clamped) }
-        scope.launch {
-            aapManager.sendPacket(
-                AapPackets.setAdaptiveNoiseLevel(clamped),
-                "Set Adaptive Level: $clamped",
-            )
-        }
-    }
-
-    fun setAutoPauseEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTO_PAUSE, enabled).apply()
-        _state.update { it.copy(autoPauseEnabled = enabled) }
-    }
-
-    fun setAutoResumeGraceSeconds(seconds: Int) {
-        prefs.edit().putInt(KEY_AUTO_RESUME_GRACE, seconds).apply()
-        _state.update { it.copy(autoResumeGraceSeconds = seconds) }
-    }
-
-    fun setAutoConnectOnLidOpen(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTO_CONNECT_LID, enabled).apply()
-        _state.update { it.copy(autoConnectOnLidOpen = enabled) }
-    }
-
-    fun resendHandshake() {
-        scope.launch {
-            aapManager.sendInitSequence()
-        }
-    }
-
-    fun clearLogs() {
-        _state.update { it.copy(protocolLog = emptyList()) }
     }
 
     fun copyableLogsText(): String =
-        _state.value.protocolLog.joinToString("\n") { entry ->
+        _protocolLog.value.joinToString("\n") { entry ->
             val hexSuffix = if (entry.hex.isNotEmpty()) " [${entry.hex}]" else ""
             "${entry.direction.name}: ${entry.summary}$hexSuffix"
         }
 
-    private fun handleAapEvent(event: AapEvent) {
+    private fun selectDeviceAndConnect(address: String, name: String) {
+        updatePreferences { it.copy(associatedAddress = address, associatedName = name) }
+        _uiState.update {
+            it.copy(isCdmAssociated = CompanionLinkManager.isAssociated(context, address))
+        }
+        if (!BluetoothPermissions.hasConnect(context)) return
+        PixelPodsService.startIfPermitted(context)
+        aapTransport.connect(address)
+    }
+
+    private fun connectAssociatedDevice() {
+        val prefs = _uiState.value.preferences
+        val address = prefs.associatedAddress ?: return
+        val name = prefs.associatedName ?: "AirPods Pro 3"
+        selectDeviceAndConnect(address, name)
+    }
+
+    private fun handleTransportEvent(event: AapTransportEvent) {
         when (event) {
-            AapEvent.HandshakeAck -> {
-                if (_state.value.oneBudAncEnabled) {
-                    scope.launch {
-                        aapManager.sendPacket(
-                            AapPackets.setOneBudAnc(true),
-                            "Apply default One-Bud ANC",
-                        )
+            AapTransportEvent.Connecting -> applySessionInput(SessionInput.TransportConnecting)
+            is AapTransportEvent.Connected -> applySessionInput(SessionInput.TransportConnected(event.strategy))
+            is AapTransportEvent.Disconnected -> applySessionInput(SessionInput.TransportDisconnected(event.error))
+            is AapTransportEvent.Log -> appendLog(event.direction, event.summary, event.hex)
+            is AapTransportEvent.Frame -> {
+                val parsed = AapPackets.parseInbound(event.bytes)
+                appendLog(LogDirection.RX, parsed.summary(), AapPackets.toHexString(event.bytes))
+                applySessionInput(SessionInput.InboundAapEvent(parsed))
+            }
+        }
+    }
+
+    private fun applySessionInput(input: SessionInput): Boolean {
+        val currentState = _uiState.value
+        val transition = PodsSessionEngine.reduce(
+            current = currentState.telemetry,
+            prefs = currentState.preferences,
+            input = input,
+        )
+        val changed = transition.telemetry != currentState.telemetry
+        if (changed) {
+            _uiState.update { it.copy(telemetry = transition.telemetry) }
+        }
+        if (input is SessionInput.InboundAapEvent &&
+            input.event is com.pixelpods.app.protocol.AapEvent.ControlSettingUpdate.OneBudAnc
+        ) {
+            updatePreferences { it.copy(oneBudAncEnabled = input.event.enabled) }
+        }
+        if (transition.effects.isNotEmpty()) {
+            scope.launch {
+                transition.effects.forEachIndexed { index, effect ->
+                    when (effect) {
+                        is SessionEffect.SendAapPacket -> {
+                            if (index > 0) delay(90)
+                            val ok = aapTransport.send(effect.bytes, effect.description)
+                            if (!ok) {
+                                applySessionInput(SessionInput.CommandWriteFailed(effect.description))
+                            }
+                        }
                     }
                 }
             }
-
-            is AapEvent.BatteryUpdate -> _state.update { current ->
-                current.copy(
-                    leftBattery = event.left ?: current.leftBattery,
-                    rightBattery = event.right ?: current.rightBattery,
-                    caseBattery = event.case ?: current.caseBattery,
-                )
-            }
-
-            is AapEvent.EarDetectionUpdate -> _state.update { current ->
-                current.copy(
-                    leftPlacement = event.primary,
-                    rightPlacement = event.secondary,
-                )
-            }
-
-            is AapEvent.ControlSettingUpdate.Mode -> _state.update {
-                it.copy(listeningMode = event.listeningMode)
-            }
-
-            is AapEvent.ControlSettingUpdate.OneBudAnc -> _state.update {
-                it.copy(oneBudAncEnabled = event.enabled)
-            }
-
-            is AapEvent.ControlSettingUpdate.ConversationAwareness -> _state.update {
-                it.copy(conversationAwarenessEnabled = event.enabled)
-            }
-
-            is AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel -> _state.update {
-                it.copy(adaptiveNoiseLevel = event.level)
-            }
-
-            is AapEvent.MetadataUpdate,
-            is AapEvent.RawUnknown,
-            -> Unit
         }
+        return changed
+    }
+
+    private fun sendHandshakeSequence() {
+        scope.launch {
+            aapTransport.send(AapPackets.handshake(), "Handshake")
+            delay(150)
+            aapTransport.send(AapPackets.enableFeatures(), "Enable Features")
+            delay(100)
+            aapTransport.send(AapPackets.requestNotifications(), "Request Notifications")
+            delay(90)
+            aapTransport.send(AapPackets.setAllowOff(true), "Allow Off Mode")
+        }
+    }
+
+    private fun sendAapCommand(
+        bytes: ByteArray,
+        description: String,
+        optimisticUpdate: (PodsTelemetry.() -> PodsTelemetry)? = null,
+    ) {
+        val previous = _uiState.value.telemetry
+        if (optimisticUpdate != null) {
+            _uiState.update { it.copy(telemetry = it.telemetry.optimisticUpdate()) }
+        }
+        scope.launch {
+            val sent = aapTransport.send(bytes, description)
+            if (!sent) {
+                _uiState.update {
+                    it.copy(
+                        telemetry = previous.copy(lastError = "Write failed: $description"),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updatePreferences(transform: (PodsPreferences) -> PodsPreferences) {
+        val next = transform(_uiState.value.preferences)
+        preferencesStore.save(next)
+        _uiState.update { it.copy(preferences = next) }
     }
 
     private fun appendLog(direction: LogDirection, summary: String, hex: String = "") {
         val entry = ProtocolLogEntry(
+            id = logIdSeq.incrementAndGet(),
             timestampMs = System.currentTimeMillis(),
             direction = direction,
             summary = summary,
             hex = hex,
         )
-        _state.update { current ->
-            val next = (listOf(entry) + current.protocolLog).take(MAX_LOG_ENTRIES)
-            current.copy(protocolLog = next)
+        _protocolLog.update { current ->
+            (listOf(entry) + current).take(MAX_LOG_ENTRIES)
         }
     }
 
-    private fun saveAssociatedDevice(address: String, name: String) {
-        prefs.edit()
-            .putString(KEY_ADDRESS, address)
-            .putString(KEY_NAME, name)
-            .apply()
-    }
-
-    companion object {
-        private const val PREFS_NAME = "pixelpods_prefs"
-        private const val KEY_ADDRESS = "associated_address"
-        private const val KEY_NAME = "associated_name"
-        private const val KEY_ONE_BUD_ANC = "one_bud_anc"
-        private const val KEY_AUTO_PAUSE = "auto_pause"
-        private const val KEY_AUTO_RESUME_GRACE = "auto_resume_grace_seconds"
-        private const val KEY_AUTO_CONNECT_LID = "auto_connect_lid"
-        private const val MAX_LOG_ENTRIES = 200
+    private companion object {
+        const val MAX_LOG_ENTRIES = 200
     }
 }

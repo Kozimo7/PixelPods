@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.ParcelUuid
 import com.pixelpods.app.protocol.AapPackets
+import java.util.Locale
 
 sealed interface L2capOpenResult {
     data class Success(val socket: BluetoothSocket, val strategy: String) : L2capOpenResult
@@ -20,84 +21,84 @@ sealed interface L2capOpenResult {
 object L2capSocketOpener {
     private const val TYPE_L2CAP = 3
 
-    @SuppressLint("MissingPermission", "DiscouragedPrivateApi")
+    @SuppressLint("MissingPermission", "DiscagedPrivateApi", "DiscouragedPrivateApi")
     fun openClassicL2cap(
         context: Context,
         device: BluetoothDevice,
         psm: Int = AapPackets.AAP_PSM,
+        isCancelled: () -> Boolean = { false },
     ): L2capOpenResult {
         if (!BluetoothPermissions.hasConnect(context)) {
             return L2capOpenResult.Failure("Missing BLUETOOTH_CONNECT permission")
         }
 
+        val psmHex = String.format(Locale.US, "0x%04X", psm)
         val errors = mutableListOf<String>()
 
-        // Strategy 1: BluetoothDevice.createInsecureL2capSocket(int)
-        runCatching {
-            val method = BluetoothDevice::class.java.getDeclaredMethod(
-                "createInsecureL2capSocket",
-                Int::class.javaPrimitiveType,
-            )
-            method.isAccessible = true
-            val socket = method.invoke(device, psm) as BluetoothSocket
-            socket.connect()
-            return L2capOpenResult.Success(socket, "createInsecureL2capSocket(0x1001)")
-        }.onFailure { err ->
-            errors += "insecureMethod: ${err.cause?.message ?: err.message}"
-        }
+        val strategies: List<Pair<String, () -> BluetoothSocket>> = listOf(
+            "createInsecureL2capSocket($psmHex)" to {
+                val method = BluetoothDevice::class.java.getDeclaredMethod(
+                    "createInsecureL2capSocket",
+                    Int::class.javaPrimitiveType,
+                )
+                method.isAccessible = true
+                method.invoke(device, psm) as BluetoothSocket
+            },
+            "createL2capSocket($psmHex)" to {
+                val method = BluetoothDevice::class.java.getDeclaredMethod(
+                    "createL2capSocket",
+                    Int::class.javaPrimitiveType,
+                )
+                method.isAccessible = true
+                method.invoke(device, psm) as BluetoothSocket
+            },
+            "BluetoothSocket(7-arg TYPE_L2CAP)" to {
+                val ctor = BluetoothSocket::class.java.getDeclaredConstructor(
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    BluetoothDevice::class.java,
+                    Int::class.javaPrimitiveType,
+                    ParcelUuid::class.java,
+                )
+                ctor.isAccessible = true
+                ctor.newInstance(TYPE_L2CAP, -1, false, true, device, psm, null)
+            },
+            "BluetoothSocket(9-arg TYPE_L2CAP)" to {
+                val ctor = BluetoothSocket::class.java.getDeclaredConstructor(
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    BluetoothDevice::class.java,
+                    Int::class.javaPrimitiveType,
+                    ParcelUuid::class.java,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                )
+                ctor.isAccessible = true
+                ctor.newInstance(TYPE_L2CAP, -1, false, true, device, psm, null, false, false)
+            },
+        )
 
-        // Strategy 2: BluetoothDevice.createL2capSocket(int)
-        runCatching {
-            val method = BluetoothDevice::class.java.getDeclaredMethod(
-                "createL2capSocket",
-                Int::class.javaPrimitiveType,
-            )
-            method.isAccessible = true
-            val socket = method.invoke(device, psm) as BluetoothSocket
-            socket.connect()
-            return L2capOpenResult.Success(socket, "createL2capSocket(0x1001)")
-        }.onFailure { err ->
-            errors += "secureMethod: ${err.cause?.message ?: err.message}"
-        }
-
-        // Strategy 3: Hidden BluetoothSocket 7-arg constructor
-        runCatching {
-            val ctor = BluetoothSocket::class.java.getDeclaredConstructor(
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                BluetoothDevice::class.java,
-                Int::class.javaPrimitiveType,
-                ParcelUuid::class.java,
-            )
-            ctor.isAccessible = true
-            val socket = ctor.newInstance(TYPE_L2CAP, -1, false, true, device, psm, null)
-            socket.connect()
-            return L2capOpenResult.Success(socket, "BluetoothSocket(7-arg TYPE_L2CAP)")
-        }.onFailure { err ->
-            errors += "ctor7: ${err.cause?.message ?: err.message}"
-        }
-
-        // Strategy 4: Hidden BluetoothSocket 9-arg constructor (Android 15/16/17 mitm/min16DigitPin variants)
-        runCatching {
-            val ctor = BluetoothSocket::class.java.getDeclaredConstructor(
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                BluetoothDevice::class.java,
-                Int::class.javaPrimitiveType,
-                ParcelUuid::class.java,
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-            )
-            ctor.isAccessible = true
-            val socket = ctor.newInstance(TYPE_L2CAP, -1, false, true, device, psm, null, false, false)
-            socket.connect()
-            return L2capOpenResult.Success(socket, "BluetoothSocket(9-arg TYPE_L2CAP)")
-        }.onFailure { err ->
-            errors += "ctor9: ${err.cause?.message ?: err.message}"
+        for ((name, createSocket) in strategies) {
+            if (isCancelled()) {
+                return L2capOpenResult.Failure("Connection cancelled")
+            }
+            var socket: BluetoothSocket? = null
+            try {
+                socket = createSocket()
+                socket.connect()
+                if (isCancelled()) {
+                    runCatching { socket.close() }
+                    return L2capOpenResult.Failure("Connection cancelled")
+                }
+                return L2capOpenResult.Success(socket, name)
+            } catch (t: Throwable) {
+                runCatching { socket?.close() }
+                errors += "$name: ${t.cause?.message ?: t.message}"
+            }
         }
 
         return L2capOpenResult.Failure(errors.joinToString(" | "))

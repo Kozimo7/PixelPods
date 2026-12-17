@@ -11,9 +11,15 @@ class PixelPodsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching {
+        val bypassStatus = runCatching {
             HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/")
+            "Active"
+        }.getOrElse { err ->
+            "Failed: ${err.javaClass.simpleName}: ${err.message}"
         }
-        repository = PodsRepository(applicationContext)
+        repository = PodsRepository(
+            context = applicationContext,
+            hiddenApiBypassStatus = bypassStatus,
+        )
     }
 }

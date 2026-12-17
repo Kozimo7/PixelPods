@@ -8,7 +8,7 @@
         android:name="android.software.companion_device_setup"
         android:required="false" />
 
-    <!-- Strict least-privilege: Bluetooth + Companion foreground service + optional notification only.
+    <!-- Strict least-privilege: Bluetooth + Companion presence/foreground service + optional notification only.
          NO INTERNET, NO LOCATION, NO TELEPHONY permissions. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
@@ -16,6 +16,7 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -43,6 +44,15 @@
             android:name=".bluetooth.PixelPodsService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <service
+            android:name=".bluetooth.PixelPodsCompanionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE">
+            <intent-filter>
+                <action android:name="android.companion.CompanionDeviceService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

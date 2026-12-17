@@ -1,0 +1,183 @@
+package com.pixelpods.app.bluetooth
+
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import com.pixelpods.app.BuildConfig
+import com.pixelpods.app.model.LogDirection
+import com.pixelpods.app.protocol.AapPackets
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Android Classic L2CAP (PSM 0x1001) transport adapter with generation-scoped socket lifecycle,
+ * serialized writes, and Android 17-safe InputStream read loop (-1 EOF exit).
+ */
+class AndroidL2capAapTransport(
+    private val context: Context,
+) : AapTransport {
+
+    private val bluetoothManager = context.getSystemService(BluetoothManager::class.java)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeMutex = Mutex()
+    private val attemptSeq = AtomicLong(0)
+
+    @Volatile
+    private var currentSocket: BluetoothSocket? = null
+
+    @Volatile
+    private var currentJob: Job? = null
+
+    @Volatile
+    private var userCancelledAttempt: Long = -1L
+
+    private val _events = MutableSharedFlow<AapTransportEvent>(extraBufferCapacity = 64)
+    override val events: SharedFlow<AapTransportEvent> = _events.asSharedFlow()
+
+    override val isActiveOrConnecting: Boolean
+        get() = currentJob?.isActive == true || currentSocket?.isConnected == true
+
+    override fun connect(address: String) {
+        if (!BluetoothPermissions.hasConnect(context)) {
+            _events.tryEmit(AapTransportEvent.Disconnected("Missing BLUETOOTH_CONNECT permission"))
+            return
+        }
+
+        val device = runCatching { bluetoothManager?.adapter?.getRemoteDevice(address) }.getOrNull()
+        if (device == null) {
+            _events.tryEmit(AapTransportEvent.Disconnected("Invalid Bluetooth address"))
+            return
+        }
+
+        val myAttempt = attemptSeq.incrementAndGet()
+        userCancelledAttempt = myAttempt - 1
+        currentJob?.cancel()
+        closeSocketIfOwned(currentSocket)
+
+        currentJob = scope.launch {
+            _events.emit(AapTransportEvent.Connecting)
+            val masked = BluetoothPermissions.redactAddress(address, BuildConfig.DEBUG)
+            _events.emit(
+                AapTransportEvent.Log(LogDirection.SYS, "Opening Classic L2CAP PSM 0x1001 to $masked"),
+            )
+
+            val result = L2capSocketOpener.openClassicL2cap(
+                context = context,
+                device = device,
+                isCancelled = { !isActive || attemptSeq.get() != myAttempt },
+            )
+
+            when (result) {
+                is L2capOpenResult.Failure -> {
+                    if (attemptSeq.get() == myAttempt && userCancelledAttempt != myAttempt) {
+                        _events.emit(AapTransportEvent.Log(LogDirection.ERR, "L2CAP open failed: ${result.reason}"))
+                        _events.emit(AapTransportEvent.Disconnected(result.reason))
+                    }
+                }
+
+                is L2capOpenResult.Success -> {
+                    val openedSocket = result.socket
+                    if (!isActive || attemptSeq.get() != myAttempt) {
+                        runCatching { openedSocket.close() }
+                        return@launch
+                    }
+
+                    currentSocket = openedSocket
+                    _events.emit(AapTransportEvent.Log(LogDirection.SYS, "Connected via ${result.strategy}"))
+                    // Start reading before emitting Connected so HandshakeAck is never missed.
+                    val reader = launch { readLoop(openedSocket, myAttempt) }
+                    _events.emit(AapTransportEvent.Connected(result.strategy))
+                    reader.join()
+                }
+            }
+        }
+    }
+
+    override fun disconnect() {
+        val myAttempt = attemptSeq.get()
+        userCancelledAttempt = myAttempt
+        attemptSeq.incrementAndGet()
+        currentJob?.cancel()
+        currentJob = null
+        closeSocketIfOwned(currentSocket)
+        _events.tryEmit(AapTransportEvent.Log(LogDirection.SYS, "Disconnected L2CAP socket"))
+        _events.tryEmit(AapTransportEvent.Disconnected(error = null))
+    }
+
+    override suspend fun send(bytes: ByteArray, description: String): Boolean = withContext(Dispatchers.IO) {
+        val activeSocket = currentSocket ?: return@withContext false
+        if (!activeSocket.isConnected) return@withContext false
+
+        writeMutex.withLock {
+            try {
+                activeSocket.outputStream.write(bytes)
+                activeSocket.outputStream.flush()
+                _events.emit(AapTransportEvent.Log(LogDirection.TX, description, AapPackets.toHexString(bytes)))
+                true
+            } catch (e: IOException) {
+                _events.emit(AapTransportEvent.Log(LogDirection.ERR, "Write failed ($description): ${e.message}"))
+                false
+            }
+        }
+    }
+
+    override fun close() {
+        disconnect()
+        scope.cancel()
+    }
+
+    private suspend fun readLoop(activeSocket: BluetoothSocket, myAttempt: Long) {
+        val buffer = ByteArray(1024)
+        var disconnectError: String? = null
+        try {
+            val input = activeSocket.inputStream
+            while (scope.isActive && attemptSeq.get() == myAttempt && activeSocket.isConnected) {
+                val bytesRead = input.read(buffer)
+                // Android 17 returns -1 cleanly on socket close instead of only throwing IOException.
+                if (bytesRead == -1) {
+                    _events.emit(AapTransportEvent.Log(LogDirection.SYS, "L2CAP stream reached EOF (-1)"))
+                    break
+                }
+                if (bytesRead > 0) {
+                    _events.emit(AapTransportEvent.Frame(buffer.copyOf(bytesRead)))
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ioe: IOException) {
+            val wasIntentional = userCancelledAttempt == myAttempt || attemptSeq.get() != myAttempt
+            if (!wasIntentional) {
+                disconnectError = ioe.message ?: "L2CAP stream closed"
+                _events.emit(AapTransportEvent.Log(LogDirection.ERR, "L2CAP read ended: $disconnectError"))
+            }
+        } finally {
+            closeSocketIfOwned(activeSocket)
+            val isStillCurrentAttempt = attemptSeq.get() == myAttempt && userCancelledAttempt != myAttempt
+            if (isStillCurrentAttempt) {
+                _events.emit(AapTransportEvent.Disconnected(disconnectError))
+            }
+        }
+    }
+
+    private fun closeSocketIfOwned(target: BluetoothSocket?) {
+        if (target == null) return
+        runCatching { target.close() }
+        if (currentSocket === target) {
+            currentSocket = null
+        }
+    }
+}
