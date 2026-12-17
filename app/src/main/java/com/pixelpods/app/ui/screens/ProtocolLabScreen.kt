@@ -287,6 +287,24 @@ fun ProtocolLabScreen(
                             label = { Text("Toggle Conv. Awareness") },
                         )
                         AssistChip(
+                            onClick = {
+                                onAction(
+                                    PodsAction.SetPersonalizedVolume(!telemetry.personalizedVolumeEnabled),
+                                )
+                            },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Personalized Vol (0x26)") },
+                        )
+                        AssistChip(
+                            onClick = {
+                                onAction(
+                                    PodsAction.SetLoudSoundReduction(!telemetry.loudSoundReductionEnabled),
+                                )
+                            },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Loud Sound (0x33)") },
+                        )
+                        AssistChip(
                             onClick = { onAction(PodsAction.Disconnect) },
                             enabled = telemetry.isAapConnected,
                             label = { Text("Disconnect") },

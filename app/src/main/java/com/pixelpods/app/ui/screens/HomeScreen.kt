@@ -249,7 +249,13 @@ fun HomeScreen(
                                 if (capabilities.supportsConversationAwareness) {
                                     ListItem(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                            .clip(
+                                                if (!capabilities.supportsAdaptiveAudio) {
+                                                    RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                                                } else {
+                                                    RoundedCornerShape(0.dp)
+                                                },
+                                            )
                                             .toggleable(
                                                 value = telemetry.conversationAwarenessEnabled,
                                                 enabled = telemetry.isAapConnected,
@@ -276,6 +282,71 @@ fun HomeScreen(
                                         ),
                                     )
                                 }
+
+                                if (capabilities.supportsAdaptiveAudio) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                    ListItem(
+                                        modifier = Modifier.toggleable(
+                                            value = telemetry.personalizedVolumeEnabled,
+                                            enabled = telemetry.isAapConnected,
+                                            role = Role.Switch,
+                                            onValueChange = {
+                                                onAction(PodsAction.SetPersonalizedVolume(it))
+                                            },
+                                        ),
+                                        headlineContent = {
+                                            Text("Personalized Volume")
+                                        },
+                                        supportingContent = {
+                                            Text("Adjust media volume automatically to match your surroundings")
+                                        },
+                                        trailingContent = {
+                                            Switch(
+                                                checked = telemetry.personalizedVolumeEnabled,
+                                                enabled = telemetry.isAapConnected,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        colors = ListItemDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                    ListItem(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                            .toggleable(
+                                                value = telemetry.loudSoundReductionEnabled,
+                                                enabled = telemetry.isAapConnected,
+                                                role = Role.Switch,
+                                                onValueChange = {
+                                                    onAction(PodsAction.SetLoudSoundReduction(it))
+                                                },
+                                            ),
+                                        headlineContent = {
+                                            Text("Loud Sound Reduction")
+                                        },
+                                        supportingContent = {
+                                            Text("Reduce intense environmental sounds in Transparency and Adaptive")
+                                        },
+                                        trailingContent = {
+                                            Switch(
+                                                checked = telemetry.loudSoundReductionEnabled,
+                                                enabled = telemetry.isAapConnected,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        colors = ListItemDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -283,10 +354,11 @@ fun HomeScreen(
             }
 
             item(key = "automation_and_lab") {
+                val lidPart = if (prefs.autoConnectOnLidOpen) " · Lid auto-connect" else ""
                 val autoSummary = if (prefs.autoPauseEnabled) {
-                    "1-bud out · ${prefs.autoResumeGrace.shortLabel} resume (saved pref · active M2)"
+                    "1-bud out · ${prefs.autoResumeGrace.shortLabel} resume$lidPart"
                 } else {
-                    "Auto-pause off (saved pref · active M2)"
+                    "Auto-pause off$lidPart"
                 }
                 val transportSummary = when {
                     telemetry.isAapConnected -> "AAP L2CAP 0x1001 (${telemetry.l2capStrategy ?: "active"})"
@@ -527,11 +599,6 @@ private fun AutomationBottomSheet(
             Text(
                 text = "Auto play & pause",
                 style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                text = "Preferences are saved now; live media & lid-open automation activates in Milestone 2.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ListItem(
                 modifier = Modifier
