@@ -26,8 +26,10 @@ sealed interface AapEvent {
     sealed interface ControlSettingUpdate : AapEvent {
         data class Mode(val listeningMode: ListeningMode) : ControlSettingUpdate
         data class OneBudAnc(val enabled: Boolean) : ControlSettingUpdate
+        data class PersonalizedVolume(val enabled: Boolean) : ControlSettingUpdate
         data class ConversationAwareness(val enabled: Boolean) : ControlSettingUpdate
         data class AdaptiveNoiseLevel(val level: Int) : ControlSettingUpdate
+        data class LoudSoundReduction(val enabled: Boolean) : ControlSettingUpdate
     }
 
     data class MetadataUpdate(val strings: List<String>) : AapEvent
@@ -53,10 +55,14 @@ sealed interface AapEvent {
             "Mode=${listeningMode.label}"
         is ControlSettingUpdate.OneBudAnc ->
             "One-Bud ANC=$enabled"
+        is ControlSettingUpdate.PersonalizedVolume ->
+            "Personalized Volume=$enabled"
         is ControlSettingUpdate.ConversationAwareness ->
             "Conversation Awareness=$enabled"
         is ControlSettingUpdate.AdaptiveNoiseLevel ->
             "Adaptive Level=$level"
+        is ControlSettingUpdate.LoudSoundReduction ->
+            "Loud Sound Reduction=$enabled"
         is MetadataUpdate ->
             "Metadata (${strings.joinToString(", ")})"
         is RawUnknown -> "Unknown frame"
@@ -80,8 +86,10 @@ object AapPackets {
 
     private const val SUB_LISTENING_MODE = 0x0D
     private const val SUB_ONE_BUD_ANC = 0x1B
+    private const val SUB_ADAPTIVE_VOLUME = 0x26
     private const val SUB_CONVERSATION_AWARENESS = 0x28
     private const val SUB_ADAPTIVE_LEVEL = 0x2E
+    private const val SUB_HEARING_ASSIST = 0x33
     private const val SUB_ALLOW_OFF = 0x34
 
     private const val COMPONENT_RIGHT = 0x02
@@ -115,16 +123,24 @@ object AapPackets {
         controlCommand(SUB_LISTENING_MODE, mode.aapByte)
 
     fun setOneBudAnc(enabled: Boolean): ByteArray =
-        controlCommand(SUB_ONE_BUD_ANC, if (enabled) 0x01 else 0x02)
+        controlCommand(SUB_ONE_BUD_ANC, toggleByte(enabled))
+
+    fun setPersonalizedVolume(enabled: Boolean): ByteArray =
+        controlCommand(SUB_ADAPTIVE_VOLUME, toggleByte(enabled))
 
     fun setConversationAwareness(enabled: Boolean): ByteArray =
-        controlCommand(SUB_CONVERSATION_AWARENESS, if (enabled) 0x01 else 0x02)
+        controlCommand(SUB_CONVERSATION_AWARENESS, toggleByte(enabled))
 
     fun setAdaptiveNoiseLevel(level: Int): ByteArray =
         controlCommand(SUB_ADAPTIVE_LEVEL, level.coerceIn(0, 100).toByte())
 
+    fun setLoudSoundReduction(enabled: Boolean): ByteArray =
+        controlCommand(SUB_HEARING_ASSIST, toggleByte(enabled))
+
     fun setAllowOff(enabled: Boolean): ByteArray =
-        controlCommand(SUB_ALLOW_OFF, if (enabled) 0x01 else 0x02)
+        controlCommand(SUB_ALLOW_OFF, toggleByte(enabled))
+
+    private fun toggleByte(enabled: Boolean): Byte = if (enabled) 0x01 else 0x02
 
     private fun controlCommand(subOpcode: Int, value: Byte): ByteArray = byteArrayOf(
         0x04, 0x00, 0x04, 0x00,
@@ -199,7 +215,6 @@ object AapPackets {
 
     private fun parsePrimaryPod(frame: ByteArray): AapEvent {
         if (frame.size < 7) return AapEvent.RawUnknown(toHexString(frame))
-        // 0x00 / 0x01 in primary pod change notifications indicate Left vs Right primary
         val raw = frame[6].toInt() and 0xFF
         return when (raw) {
             0x00, COMPONENT_LEFT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = true)
@@ -227,8 +242,10 @@ object AapPackets {
                 ?: AapEvent.RawUnknown(toHexString(frame))
 
             SUB_ONE_BUD_ANC -> AapEvent.ControlSettingUpdate.OneBudAnc(enabled = valueInt == 0x01)
+            SUB_ADAPTIVE_VOLUME -> AapEvent.ControlSettingUpdate.PersonalizedVolume(enabled = valueInt == 0x01)
             SUB_CONVERSATION_AWARENESS -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = valueInt == 0x01)
             SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = valueInt.coerceIn(0, 100))
+            SUB_HEARING_ASSIST -> AapEvent.ControlSettingUpdate.LoudSoundReduction(enabled = valueInt == 0x01)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }

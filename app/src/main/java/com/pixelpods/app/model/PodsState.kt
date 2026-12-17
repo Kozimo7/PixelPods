@@ -150,9 +150,12 @@ sealed interface PodsAction {
     data object ConnectAssociated : PodsAction
     data object Disconnect : PodsAction
     data class SetListeningMode(val mode: ListeningMode) : PodsAction
+    data object CycleListeningMode : PodsAction
     data class SetOneBudAnc(val enabled: Boolean) : PodsAction
+    data class SetPersonalizedVolume(val enabled: Boolean) : PodsAction
     data class SetConversationAwareness(val enabled: Boolean) : PodsAction
     data class SetAdaptiveNoiseLevel(val level: Int) : PodsAction
+    data class SetLoudSoundReduction(val enabled: Boolean) : PodsAction
     data class SetAutoPause(val enabled: Boolean) : PodsAction
     data class SetAutoResumeGrace(val grace: AutoResumeGrace) : PodsAction
     data class SetAutoConnectOnLidOpen(val enabled: Boolean) : PodsAction

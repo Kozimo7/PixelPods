@@ -42,6 +42,14 @@ class AapPacketsTest {
             byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x34, 0x01, 0x00, 0x00, 0x00),
             AapPackets.setAllowOff(true),
         )
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x26, 0x01, 0x00, 0x00, 0x00),
+            AapPackets.setPersonalizedVolume(true),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x33, 0x01, 0x00, 0x00, 0x00),
+            AapPackets.setLoudSoundReduction(true),
+        )
     }
 
     @Test
@@ -96,6 +104,14 @@ class AapPacketsTest {
         val adaptive = AapPackets.parseInbound(AapPackets.setAdaptiveNoiseLevel(72))
             as AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel
         assertEquals(72, adaptive.level)
+
+        val pv = AapPackets.parseInbound(AapPackets.setPersonalizedVolume(true))
+            as AapEvent.ControlSettingUpdate.PersonalizedVolume
+        assertTrue(pv.enabled)
+
+        val lsr = AapPackets.parseInbound(AapPackets.setLoudSoundReduction(true))
+            as AapEvent.ControlSettingUpdate.LoudSoundReduction
+        assertTrue(lsr.enabled)
 
         val metadataBytes = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x1D, 0x00) +
             "AirPods Pro 3".encodeToByteArray() + byteArrayOf(0x00) + "A3063".encodeToByteArray()

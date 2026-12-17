@@ -177,12 +177,20 @@ object PodsSessionEngine {
             current.copy(oneBudAncEnabled = event.enabled),
         )
 
+        is AapEvent.ControlSettingUpdate.PersonalizedVolume -> SessionTransition(
+            current.copy(personalizedVolumeEnabled = event.enabled),
+        )
+
         is AapEvent.ControlSettingUpdate.ConversationAwareness -> SessionTransition(
             current.copy(conversationAwarenessEnabled = event.enabled),
         )
 
         is AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel -> SessionTransition(
             current.copy(adaptiveNoiseLevel = event.level),
+        )
+
+        is AapEvent.ControlSettingUpdate.LoudSoundReduction -> SessionTransition(
+            current.copy(loudSoundReductionEnabled = event.enabled),
         )
 
         is AapEvent.MetadataUpdate -> SessionTransition(

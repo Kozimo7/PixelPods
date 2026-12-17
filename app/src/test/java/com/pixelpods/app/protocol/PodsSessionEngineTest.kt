@@ -140,4 +140,21 @@ class PodsSessionEngineTest {
         assertEquals(EarPlacement.UNKNOWN, disconnected.leftPlacement)
         assertEquals(EarPlacement.UNKNOWN, disconnected.rightPlacement)
     }
+
+    @Test
+    fun updatesPersonalizedVolumeAndLoudSoundReduction() {
+        val t1 = PodsSessionEngine.reduce(
+            current = PodsTelemetry(status = ConnectionStatus.CONNECTED_AAP),
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(AapEvent.ControlSettingUpdate.PersonalizedVolume(true)),
+        ).telemetry
+        assertTrue(t1.personalizedVolumeEnabled)
+
+        val t2 = PodsSessionEngine.reduce(
+            current = t1,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(AapEvent.ControlSettingUpdate.LoudSoundReduction(true)),
+        ).telemetry
+        assertTrue(t2.loudSoundReductionEnabled)
+    }
 }
