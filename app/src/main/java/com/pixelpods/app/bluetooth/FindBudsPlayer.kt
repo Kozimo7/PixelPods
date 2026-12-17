@@ -4,12 +4,14 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import com.pixelpods.app.model.FindBudsTarget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -24,10 +26,14 @@ interface FindBudsPort {
  */
 class AndroidFindBudsPlayer : FindBudsPort {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val playSeq = AtomicLong(0)
+
+    @Volatile
     private var playJob: Job? = null
 
     override fun play(target: FindBudsTarget, onFinished: () -> Unit) {
-        stop()
+        val mySeq = playSeq.incrementAndGet()
+        playJob?.cancel()
         playJob = scope.launch {
             val sampleRate = 44_100
             val minBuffer = AudioTrack.getMinBufferSize(
@@ -55,7 +61,13 @@ class AndroidFindBudsPlayer : FindBudsPort {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             }.getOrNull() ?: run {
-                onFinished()
+                if (playSeq.get() == mySeq) onFinished()
+                return@launch
+            }
+
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                runCatching { track.release() }
+                if (playSeq.get() == mySeq) onFinished()
                 return@launch
             }
 
@@ -87,15 +99,22 @@ class AndroidFindBudsPlayer : FindBudsPort {
                     track.write(pcmChunk, 0, pcmChunk.size)
                     frameIndex += 2048
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: RuntimeException) {
+                // Audio HAL or focus loss during playback must not crash the app process.
             } finally {
                 runCatching { track.stop() }
                 runCatching { track.release() }
-                onFinished()
+                if (playSeq.get() == mySeq) {
+                    onFinished()
+                }
             }
         }
     }
 
     override fun stop() {
+        playSeq.incrementAndGet()
         playJob?.cancel()
         playJob = null
     }

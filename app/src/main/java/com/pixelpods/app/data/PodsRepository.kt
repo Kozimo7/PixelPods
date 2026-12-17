@@ -284,18 +284,20 @@ class PodsRepository(
     fun refreshBondedDevices() {
         if (!BluetoothPermissions.hasConnect(context)) return
         val adapter = bluetoothManager?.adapter ?: return
-        val bonded = adapter.bondedDevices
-            .orEmpty()
-            .map { device ->
-                val name = device.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
-                BondedDeviceSummary(
-                    name = name,
-                    address = device.address,
-                    isLikelyAppleAudio = name.contains("AirPods", ignoreCase = true) ||
-                        name.contains("Beats", ignoreCase = true),
-                )
-            }
-            .sortedByDescending { it.isLikelyAppleAudio }
+        val bonded = runCatching {
+            adapter.bondedDevices
+                .orEmpty()
+                .map { device ->
+                    val name = device.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
+                    BondedDeviceSummary(
+                        name = name,
+                        address = device.address,
+                        isLikelyAppleAudio = name.contains("AirPods", ignoreCase = true) ||
+                            name.contains("Beats", ignoreCase = true),
+                    )
+                }
+                .sortedByDescending { it.isLikelyAppleAudio }
+        }.getOrNull() ?: return
 
         val currentPrefs = _uiState.value.preferences
         val autoPicked = if (currentPrefs.associatedAddress == null) {
@@ -625,9 +627,10 @@ class PodsRepository(
         scope.launch {
             val sent = aapTransport.send(bytes, description)
             if (!sent) {
-                _uiState.update {
-                    it.copy(
-                        telemetry = previous.copy(lastError = "Write failed: $description"),
+                _uiState.update { current ->
+                    val restored = if (current.telemetry.isAapConnected) previous else current.telemetry
+                    current.copy(
+                        telemetry = restored.copy(lastError = "Write failed: $description"),
                     )
                 }
             }

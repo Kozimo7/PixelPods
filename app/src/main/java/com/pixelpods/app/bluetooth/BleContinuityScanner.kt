@@ -47,6 +47,12 @@ class BleContinuityScanner(
             val hex = AapPackets.toHexString(payload, minOf(12, payload.size))
             onSnapshot(snapshot, result.rssi, hex)
         }
+
+        override fun onScanFailed(errorCode: Int) {
+            scanning = false
+            currentLowPower = null
+            activeScanner = null
+        }
     }
 
     @SuppressLint("MissingPermission")

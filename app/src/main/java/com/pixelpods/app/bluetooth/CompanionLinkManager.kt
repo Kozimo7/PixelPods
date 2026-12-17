@@ -16,9 +16,11 @@ object CompanionLinkManager {
     fun isAssociated(context: Context, address: String?): Boolean {
         if (address.isNullOrBlank()) return false
         val cdm = context.getSystemService(CompanionDeviceManager::class.java) ?: return false
-        return cdm.myAssociations.any { info: AssociationInfo ->
-            info.deviceMacAddress?.toString()?.equals(address, ignoreCase = true) == true
-        }
+        return runCatching {
+            cdm.myAssociations.any { info: AssociationInfo ->
+                info.deviceMacAddress?.toString()?.equals(address, ignoreCase = true) == true
+            }
+        }.getOrDefault(false)
     }
 
     @Suppress("DEPRECATION")
@@ -48,27 +50,31 @@ object CompanionLinkManager {
             return
         }
 
-        val filter = BluetoothDeviceFilter.Builder()
-            .setAddress(deviceAddress)
-            .build()
+        runCatching {
+            val filter = BluetoothDeviceFilter.Builder()
+                .setAddress(deviceAddress)
+                .build()
 
-        val request = AssociationRequest.Builder()
-            .addDeviceFilter(filter)
-            .setSingleDevice(true)
-            .build()
+            val request = AssociationRequest.Builder()
+                .addDeviceFilter(filter)
+                .setSingleDevice(true)
+                .build()
 
-        cdm.associate(
-            request,
-            context.mainExecutor,
-            object : CompanionDeviceManager.Callback() {
-                override fun onAssociationPending(intentSender: IntentSender) {
-                    onIntentSender(intentSender)
-                }
+            cdm.associate(
+                request,
+                context.mainExecutor,
+                object : CompanionDeviceManager.Callback() {
+                    override fun onAssociationPending(intentSender: IntentSender) {
+                        onIntentSender(intentSender)
+                    }
 
-                override fun onFailure(error: CharSequence?) {
-                    onFailure(error?.toString() ?: "Association failed")
-                }
-            },
-        )
+                    override fun onFailure(error: CharSequence?) {
+                        onFailure(error?.toString() ?: "Association failed")
+                    }
+                },
+            )
+        }.onFailure { err ->
+            onFailure(err.message ?: "Association failed")
+        }
     }
 }

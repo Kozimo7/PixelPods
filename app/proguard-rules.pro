@@ -16,3 +16,6 @@
 -keep public class * extends androidx.glance.appwidget.action.ActionCallback {
     <init>();
 }
+
+# Keep GlanceAppWidget canonical class name stable across upgrades (persisted by GlanceAppWidgetManager)
+-keepnames class com.pixelpods.app.widget.PixelPodsWidget

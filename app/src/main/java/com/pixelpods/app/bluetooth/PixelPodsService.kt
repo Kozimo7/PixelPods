@@ -1,6 +1,5 @@
 package com.pixelpods.app.bluetooth
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -160,6 +159,12 @@ class PixelPodsService : Service() {
 
         val projection = NotificationProjection.from(repo.uiState.value)
 
+        if (foregroundStarted && intent?.action == ACTION_SET_LISTENING_MODE) {
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIFICATION_ID, buildNotification(projection))
+            return START_NOT_STICKY
+        }
+
         try {
             startForeground(
                 NOTIFICATION_ID,
@@ -167,7 +172,7 @@ class PixelPodsService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
             )
             foregroundStarted = true
-        } catch (_: ForegroundServiceStartNotAllowedException) {
+        } catch (_: IllegalStateException) {
             stopSelf()
             return START_NOT_STICKY
         } catch (_: SecurityException) {

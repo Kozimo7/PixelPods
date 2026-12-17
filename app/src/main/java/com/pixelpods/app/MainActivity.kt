@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -103,7 +104,11 @@ class MainActivity : ComponentActivity() {
                             onAssociateCdm = { address ->
                                 pendingCdmAddress = address
                                 repo.requestCompanionAssociation(address) { sender ->
-                                    cdmLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                                    if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                        runCatching {
+                                            cdmLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                                        }
+                                    }
                                 }
                             },
                             copyableLogs = { repo.copyableLogsText() },

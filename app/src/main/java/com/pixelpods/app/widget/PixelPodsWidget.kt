@@ -2,6 +2,8 @@ package com.pixelpods.app.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -45,9 +47,9 @@ class PixelPodsWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = (context.applicationContext as PixelPodsApp).repository
-        val state = repo.uiState.value
 
         provideContent {
+            val state by repo.uiState.collectAsState()
             GlanceTheme {
                 WidgetContent(state)
             }

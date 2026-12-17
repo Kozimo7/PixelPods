@@ -762,12 +762,18 @@ private fun AutomationBottomSheet(
             if (caseOpenPopupEnabled && !hasOverlayPermission) {
                 TextButton(
                     onClick = {
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                "package:${context.packageName}".toUri(),
-                            ),
-                        )
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    "package:${context.packageName}".toUri(),
+                                ),
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                            }
+                        }
                     },
                 ) {
                     Text("Enable overlay permission (optional)")
