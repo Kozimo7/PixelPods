@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-17T11:20:00Z",
+  "title": "Design System: PixelPods",
+  "extensions": {
+    "colorMeta": {
+      "cobalt-signal": {
+        "role": "primary",
+        "displayName": "Cobalt Signal",
+        "canonical": "#1a5694",
+        "tonalRamp": ["#001c3a", "#00315d", "#004884", "#1a5694", "#4f83c4", "#a3c9ff", "#d3e4ff", "#eef5ff"]
+      },
+      "teal-charge": {
+        "role": "tertiary",
+        "displayName": "Teal Charge",
+        "canonical": "#0d6b58",
+        "tonalRamp": ["#002019", "#00382d", "#005142", "#0d6b58", "#3d9b84", "#84d6be", "#a0f2da", "#e0fcf3"]
+      },
+      "obsidian-ground": {
+        "role": "neutral",
+        "displayName": "Obsidian Ground",
+        "canonical": "#101418",
+        "tonalRamp": ["#0b0f13", "#101418", "#181c20", "#1c2024", "#262a2f", "#31353a", "#e0e3e8", "#f6f9fc"]
+      }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline Small (tnum)", "purpose": "Hardware battery percentage readouts." },
+      "title": { "displayName": "Title Large / Medium", "purpose": "App bar device title and section headers." },
+      "body": { "displayName": "Body Medium", "purpose": "Supporting descriptions and telemetry values." },
+      "label": { "displayName": "Label Medium (tnum)", "purpose": "Listening mode pills, chips, and placement tags." },
+      "telemetry": { "displayName": "Monospace Telemetry", "purpose": "BLE raw bytes, redacted addresses, and TX/RX hex logs." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "mode-pill-transition", "value": "180ms tween", "purpose": "ListeningModeBar active container and tint transition." },
+      { "name": "battery-meter-transition", "value": "220ms tween", "purpose": "Animated horizontal battery fill meter." },
+      { "name": "adaptive-slider-reveal", "value": "expandVertically + fadeIn", "purpose": "Inline Adaptive Noise Control slider reveal." }
+    ],
+    "breakpoints": [
+      { "name": "compact-phone", "value": "360dp-412dp" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Hardware Unit Tile",
+      "kind": "custom",
+      "refersTo": "hardware-unit-tile",
+      "description": "Balanced 3-column Left, Right, Case tonal battery and placement tile.",
+      "html": "<div class=\"ds-hw-tile\"><div class=\"ds-hw-pct\">84%</div><div class=\"ds-hw-bar\"><span></span></div><div class=\"ds-hw-label\">Left · In ear</div></div>",
+      "css": ".ds-hw-tile { background: #181c20; color: #e0e3e8; border-radius: 24px; padding: 16px 10px; text-align: center; font-family: Roboto, sans-serif; } .ds-hw-pct { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; } .ds-hw-bar { height: 6px; background: #31353a; border-radius: 3px; margin: 8px 0; overflow: hidden; } .ds-hw-bar span { display: block; width: 84%; height: 100%; background: #a3c9ff; } .ds-hw-label { font-size: 12px; color: #c3c7cf; }"
+    },
+    {
+      "name": "Listening Mode Pill",
+      "kind": "button",
+      "refersTo": "mode-pill-selected",
+      "description": "Selected Material 3 mode segment inside ListeningModeBar.",
+      "html": "<button class=\"ds-mode-pill\" aria-pressed=\"true\">ANC</button>",
+      "css": ".ds-mode-pill { background: #d3e4ff; color: #00315d; border: none; border-radius: 18px; min-height: 64px; padding: 10px 16px; font-weight: 500; font-size: 12px; cursor: pointer; transition: background 0.18s ease; } .ds-mode-pill:focus-visible { outline: 2px solid #a3c9ff; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Pixel Acoustic Bench",
+    "overview": "PixelPods is an Operate-mode native Android companion for AirPods Pro 3 built exclusively in Material 3 and Dynamic Color (Material You). Every screen behaves like a first-party Google Pixel system surface: fast to scan in one hand, legible in bright sun or dark rooms, and grounded in native Android components rather than iOS-styled popups or decorative card grids.",
+    "keyCharacteristics": [
+      "Dynamic Color first on Android 15-17, paired with curated Slate-Cobalt Light and Dark fallbacks.",
+      "Flat tonal surface layering (surfaceContainerLow / surfaceContainerHigh) instead of drop shadows.",
+      "Tabular numerals (tnum) across all live percentages, timers, and raw BLE/AAP hex telemetry.",
+      "Minimum 48x48 dp touch targets and full-row toggleable list items for reliable one-thumb operation."
+    ],
+    "rules": [
+      { "name": "The State-Only Accent Rule", "body": "Saturated primary, tertiary, and error tones appear only where they communicate live hardware state.", "section": "colors" },
+      { "name": "The Zero-Eyebrow Rule", "body": "Section titles stand alone without kickers, eyebrow tags, or numbered prefixes.", "section": "typography" },
+      { "name": "The Flat-Tonal Layering Rule", "body": "Never nest rounded cards inside rounded cards; group related ListItem rows inside a single 24dp-radius container.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do validate every screen in Light mode, Dark mode, and 1.3x system font scale on Android 35+ hardware/emulator.",
+      "Do sync system bar contrast dynamically via enableEdgeToEdge(statusBarStyle = ..., navigationBarStyle = ...) when theme changes.",
+      "Do redact Bluetooth MAC addresses in release UI using BluetoothPermissions.redactAddress."
+    ],
+    "donts": [
+      "Don't import material-icons-extended; author compact 24dp vector paths in PixelPodsIcons.kt.",
+      "Don't nest rounded surfaces inside another rounded card.",
+      "Don't clip LazyColumn or SnackbarHost above navigation bars by misapplying WindowInsets(0, 0, 0, 0) on screens with snackbars."
+    ]
+  }
+}

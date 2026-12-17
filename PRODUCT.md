@@ -8,7 +8,7 @@ android
 
 ## Stack
 
-Native Android — Kotlin + Jetpack Compose + Material 3 (Dynamic Color / Expressive) + Glance Widgets (planned M4), Gradle 9.3.1, minSdk 35, targetSdk 36, rootless stock Pixel 10 Pro (Android 17).
+Native Android — Kotlin + Jetpack Compose + Material 3 (Dynamic Color / Expressive) + Jetpack Glance `1.1.1`, Gradle 9.3.1, minSdk 35, targetSdk 36, rootless stock Pixel 10 Pro (Android 17).
 
 ## Users
 
@@ -28,14 +28,17 @@ Quick one-thumb interactions on a 6.3-inch 120Hz Pixel 10 Pro (often mid-commute
 
 ## Capabilities and Constraints
 
-- **M1 (Foundation & Live Hardware Spike):** CompanionDeviceManager association, BLE Continuity `0x004C`/`0x2720` parser, rootless Classic L2CAP `PSM 0x1001` AAP handshake/read-write engine, 1% L/R/Case battery & charging state, Off/Transparency/Adaptive/ANC switching, One-Bud ANC (`0x1B`), Conversation Awareness (`0x28`), Adaptive Noise Level (`0x2E`), Auto-Pause/Resume & Auto-Connect preferences persisted, and live Protocol Lab for hardware verification.
-- **M2–M4 Planned:** Live in-ear auto-pause/resume media engine with configurable grace window (default 60s), auto-connect on lid open, Personalized Volume, Loud Sound Reduction, Persistent Notification, Quick Settings Tile, per-bud Press & Hold remapping (ANC modes), Swipe Volume toggle, Press Speed & Hold Duration, Call Controls, Mic selection, Tone Volume, Case Sounds, Rename AirPods, Play Sound chime, Case-open animated overlay sheet (with notification fallback), Material 3 Glance widget, and custom PixelPods adaptive app icon.
+- **M1–M4 Implemented:**
+  - **M1:** CompanionDeviceManager + `PixelPodsCompanionService` presence observation, BLE Continuity `0x004C`/`0x2720` parser (`BleContinuityParser`), rootless Classic L2CAP `PSM 0x1001` AAP transport (`AndroidL2capAapTransport`), pure-Kotlin `PodsSessionEngine`, 1% L/R/Case battery & charging state, Off/Transparency/Adaptive/ANC switching + Allow Off (`0x34`), One-Bud ANC (`0x1B`), Conversation Awareness (`0x28`), Adaptive Noise Level (`0x2E`), and live Protocol Lab with raw hex TX & redacted release addresses.
+  - **M2:** Pure-Kotlin `AutomationEngine` for live in-ear auto-pause/resume (1-bud removed pause, 350ms debounce, call-mode guard, configurable Off/30s/60s/2m/Always grace window) and lid-open rising-edge auto-connect (`A2DP`/`HEADSET` + L2CAP), Personalized Volume (`0x26`), Loud Sound Reduction (`0x33`), Persistent Notification quick mode actions, and Android Quick Settings Tile (`PixelPodsTileService`).
+  - **M3:** Press & Hold ANC mode cycling (`0x1A`), Stem Volume Swipe (`0x25`), Press Speed (`0x17`), Hold Duration (`0x18`), Call Controls (`0x24`), Mic Selection (`0x01`), Tone Volume (`0x1F`), Charging Case Sounds (`0x31`), Rename AirPods, safe localized Find Buds chime (`FindBudsPlayer` with in-ear hearing protection), and per-cycle Low-Battery hysteresis alerts (`BatteryAlertEngine`).
+  - **M4:** Case-Open translucent sheet (`CaseOpenSheetActivity` with optional `SYSTEM_ALERT_WINDOW` or heads-up notification fallback), Material 3 Glance Home Screen Widget (`PixelPodsWidget`), custom PixelPods Material You adaptive vector icon, emulator visual verification (Light, Dark, `1.3x` font scale), and `DESIGN.md`.
 - **Excluded / Apple-Locked:** Head Gestures excluded by user choice; PPG Heart Rate sensor, clinical Hearing Test/Hearing Aid, U2 Precision Find My, LE Audio/LC3, firmware updates, and iCloud switching are hardware/crypto-locked to Apple devices.
 - **Security & Footprint Constraints:** Zero `INTERNET`, zero `ACCESS_*_LOCATION`, zero telephony permissions; `neverForLocation` on `BLUETOOTH_SCAN`; `allowBackup="false"`; R8 minification + resource shrinking; no bloated icon/DI/network dependencies.
 
 ## Brand Commitments
 
-App name **PixelPods**, package `com.pixelpods.app`; pinned Material 3 UI design tailored for Android Pixel; custom adaptive app icon planned in M4.
+App name **PixelPods**, package `com.pixelpods.app`; Material 3 UI design tailored for Android Pixel with custom adaptive vector icon (and Material You monochrome layer).
 
 ## Product Principles
 
