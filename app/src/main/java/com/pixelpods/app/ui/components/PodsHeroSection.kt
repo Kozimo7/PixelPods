@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,84 +23,73 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.model.BatteryReading
 import com.pixelpods.app.model.EarPlacement
+import com.pixelpods.app.model.PodsTelemetry
 import com.pixelpods.app.model.TelemetrySource
 import com.pixelpods.app.ui.icons.PixelPodsIcons
 
 @Composable
 fun PodsHeroSection(
-    leftBattery: BatteryReading,
-    rightBattery: BatteryReading,
-    caseBattery: BatteryReading,
-    leftPlacement: EarPlacement,
-    rightPlacement: EarPlacement,
-    isLidOpen: Boolean,
+    telemetry: PodsTelemetry,
     modifier: Modifier = Modifier,
 ) {
-    val telemetrySource = listOf(leftBattery.source, rightBattery.source, caseBattery.source)
-        .firstOrNull { it != TelemetrySource.NONE }
-        ?: TelemetrySource.NONE
+    val activeSource = telemetry.activeTelemetrySource
 
-    Surface(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HardwareUnitColumn(
-                    label = "Left",
-                    icon = PixelPodsIcons.EarbudLeft,
-                    battery = leftBattery,
-                    statusLabel = leftPlacement.label,
-                    isHighlighted = leftPlacement == EarPlacement.IN_EAR,
-                    modifier = Modifier.weight(1f),
-                )
-                HardwareUnitColumn(
-                    label = "Right",
-                    icon = PixelPodsIcons.EarbudRight,
-                    battery = rightBattery,
-                    statusLabel = rightPlacement.label,
-                    isHighlighted = rightPlacement == EarPlacement.IN_EAR,
-                    modifier = Modifier.weight(1f),
-                )
-                HardwareUnitColumn(
-                    label = "Case",
-                    icon = PixelPodsIcons.ChargingCase,
-                    battery = caseBattery,
-                    statusLabel = if (isLidOpen) "Lid open" else "Closed",
-                    isHighlighted = isLidOpen,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            HardwareUnitColumn(
+                label = "Left",
+                icon = PixelPodsIcons.EarbudLeft,
+                battery = telemetry.leftBattery,
+                statusLabel = telemetry.leftPlacement.label,
+                isHighlighted = telemetry.leftPlacement == EarPlacement.IN_EAR,
+                modifier = Modifier.weight(1f),
+            )
+            HardwareUnitColumn(
+                label = "Right",
+                icon = PixelPodsIcons.EarbudRight,
+                battery = telemetry.rightBattery,
+                statusLabel = telemetry.rightPlacement.label,
+                isHighlighted = telemetry.rightPlacement == EarPlacement.IN_EAR,
+                modifier = Modifier.weight(1f),
+            )
+            HardwareUnitColumn(
+                label = "Case",
+                icon = PixelPodsIcons.ChargingCase,
+                battery = telemetry.caseBattery,
+                statusLabel = if (telemetry.isLidOpen) "Lid open" else "Closed",
+                isHighlighted = telemetry.isLidOpen,
+                modifier = Modifier.weight(1f),
+            )
+        }
 
-            if (telemetrySource != TelemetrySource.NONE) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Telemetry",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = telemetrySource.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+        if (activeSource != TelemetrySource.NONE) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Telemetry",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = activeSource.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }
@@ -134,19 +122,20 @@ private fun HardwareUnitColumn(
     val containerColor = if (isHighlighted) {
         MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
-        MaterialTheme.colorScheme.surfaceContainer
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(containerColor)
-            .padding(horizontal = 10.dp, vertical = 14.dp),
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 10.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = if (level != null) {
                 MaterialTheme.colorScheme.onSurface
             } else {

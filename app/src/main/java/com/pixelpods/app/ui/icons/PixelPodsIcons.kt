@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
@@ -23,14 +24,22 @@ object PixelPodsIcons {
             viewportHeight = 24f,
         ).apply(block).build()
 
+    private fun ImageVector.Builder.strokePath(
+        strokeWidth: Float = 1.8f,
+        block: PathBuilder.() -> Unit,
+    ) {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = strokeWidth,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = block,
+        )
+    }
+
     val EarbudLeft: ImageVector by lazy {
         icon("EarbudLeft") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(9f, 4f)
                 curveTo(6.2f, 4f, 4.5f, 6f, 4.5f, 8.5f)
                 curveTo(4.5f, 11f, 6.2f, 12.6f, 8.8f, 12.6f)
@@ -47,12 +56,7 @@ object PixelPodsIcons {
 
     val EarbudRight: ImageVector by lazy {
         icon("EarbudRight") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(15f, 4f)
                 curveTo(17.8f, 4f, 19.5f, 6f, 19.5f, 8.5f)
                 curveTo(19.5f, 11f, 17.8f, 12.6f, 15.2f, 12.6f)
@@ -69,12 +73,7 @@ object PixelPodsIcons {
 
     val ChargingCase: ImageVector by lazy {
         icon("ChargingCase") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(4f, 8f)
                 curveTo(4f, 5.8f, 5.8f, 4f, 8f, 4f)
                 horizontalLineTo(16f)
@@ -94,12 +93,7 @@ object PixelPodsIcons {
 
     val AncOn: ImageVector by lazy {
         icon("AncOn") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(12f, 4f)
                 arcTo(8f, 8f, 0f, false, false, 4f, 12f)
                 arcTo(8f, 8f, 0f, false, false, 12f, 20f)
@@ -116,12 +110,7 @@ object PixelPodsIcons {
 
     val Transparency: ImageVector by lazy {
         icon("Transparency") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(12f, 9f)
                 arcTo(3f, 3f, 0f, false, false, 9f, 12f)
                 arcTo(3f, 3f, 0f, false, false, 12f, 15f)
@@ -138,12 +127,7 @@ object PixelPodsIcons {
 
     val AdaptiveAudio: ImageVector by lazy {
         icon("AdaptiveAudio") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(4f, 13f)
                 verticalLineTo(11f)
                 moveTo(8f, 16f)
@@ -160,12 +144,7 @@ object PixelPodsIcons {
 
     val NoiseOff: ImageVector by lazy {
         icon("NoiseOff") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(12f, 4f)
                 arcTo(8f, 8f, 0f, false, false, 4f, 12f)
                 arcTo(8f, 8f, 0f, false, false, 12f, 20f)
@@ -194,12 +173,7 @@ object PixelPodsIcons {
 
     val Bluetooth: ImageVector by lazy {
         icon("Bluetooth") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(7f, 7f)
                 lineTo(17f, 17f)
                 lineTo(12f, 21f)
@@ -212,12 +186,7 @@ object PixelPodsIcons {
 
     val Terminal: ImageVector by lazy {
         icon("Terminal") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(4f, 6f)
                 horizontalLineTo(20f)
                 verticalLineTo(18f)
@@ -234,12 +203,7 @@ object PixelPodsIcons {
 
     val Tune: ImageVector by lazy {
         icon("Tune") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(4f, 7f)
                 horizontalLineTo(11f)
                 moveTo(15f, 7f)
@@ -264,12 +228,7 @@ object PixelPodsIcons {
 
     val ArrowBack: ImageVector by lazy {
         icon("ArrowBack") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath(strokeWidth = 2f) {
                 moveTo(19f, 12f)
                 horizontalLineTo(5f)
                 moveTo(11f, 18f)
@@ -281,12 +240,7 @@ object PixelPodsIcons {
 
     val ChevronRight: ImageVector by lazy {
         icon("ChevronRight") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath(strokeWidth = 2f) {
                 moveTo(9f, 6f)
                 lineTo(15f, 12f)
                 lineTo(9f, 18f)
@@ -296,12 +250,7 @@ object PixelPodsIcons {
 
     val Copy: ImageVector by lazy {
         icon("Copy") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(9f, 9f)
                 horizontalLineTo(19f)
                 verticalLineTo(19f)
@@ -316,12 +265,7 @@ object PixelPodsIcons {
 
     val Refresh: ImageVector by lazy {
         icon("Refresh") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(19f, 12f)
                 arcTo(7f, 7f, 0f, true, true, 17f, 7f)
                 moveTo(19f, 4f)
@@ -333,12 +277,7 @@ object PixelPodsIcons {
 
     val ShieldCheck: ImageVector by lazy {
         icon("ShieldCheck") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
+            strokePath {
                 moveTo(12f, 3f)
                 lineTo(19f, 6f)
                 verticalLineTo(11.5f)

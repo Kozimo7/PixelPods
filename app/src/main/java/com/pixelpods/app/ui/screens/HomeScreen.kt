@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,8 +22,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,10 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.ListeningMode
-import com.pixelpods.app.model.PodsState
+import com.pixelpods.app.model.PodsAction
+import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.ui.components.ListeningModeBar
 import com.pixelpods.app.ui.components.PodsHeroSection
 import com.pixelpods.app.ui.icons.PixelPodsIcons
@@ -63,19 +67,17 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    state: PodsState,
+    uiState: PodsUiState,
     onRequestPermissions: () -> Unit,
-    onConnectNow: () -> Unit,
-    onSelectListeningMode: (ListeningMode) -> Unit,
-    onAdaptiveNoiseLevelChange: (Int) -> Unit,
-    onOneBudAncChange: (Boolean) -> Unit,
-    onConversationAwarenessChange: (Boolean) -> Unit,
-    onAutoPauseChange: (Boolean) -> Unit,
-    onAutoResumeGraceChange: (Int) -> Unit,
-    onAutoConnectLidChange: (Boolean) -> Unit,
+    onAction: (PodsAction) -> Unit,
     onOpenProtocolLab: () -> Unit,
 ) {
+    val telemetry = uiState.telemetry
+    val prefs = uiState.preferences
+    val capabilities = telemetry.model.capabilities
     var showAutomationSheet by remember { mutableStateOf(false) }
+
+    val navInsets = WindowInsets.navigationBars.asPaddingValues()
 
     Scaffold(
         topBar = {
@@ -83,7 +85,7 @@ fun HomeScreen(
                 title = {
                     Column {
                         Text(
-                            text = state.displayDeviceName,
+                            text = uiState.displayDeviceName,
                             style = MaterialTheme.typography.titleLarge,
                         )
                         Row(
@@ -91,11 +93,11 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = state.status.label,
+                                text = telemetry.status.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = statusColor(state.status),
+                                color = statusColor(telemetry.status),
                             )
-                            state.detectedBleModelHex?.let { hex ->
+                            telemetry.detectedBleModelHex?.let { hex ->
                                 Text(
                                     text = "· $hex",
                                     style = MaterialTheme.typography.labelMedium,
@@ -123,38 +125,35 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                .padding(innerPadding),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 12.dp,
+                end = 16.dp,
+                bottom = 16.dp + navInsets.calculateBottomPadding(),
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!state.hasBluetoothPermissions || state.associatedAddress == null) {
+            if (!uiState.hasBluetoothPermissions || prefs.associatedAddress == null) {
                 item(key = "setup_banner") {
                     SetupBanner(
-                        hasBluetoothPermissions = state.hasBluetoothPermissions,
+                        hasBluetoothPermissions = uiState.hasBluetoothPermissions,
                         onRequestPermissions = onRequestPermissions,
                         onOpenProtocolLab = onOpenProtocolLab,
                     )
                 }
-            } else if (!state.isAapConnected) {
+            } else if (!telemetry.isAapConnected) {
                 item(key = "connect_strip") {
                     ConnectPromptRow(
-                        status = state.status,
-                        deviceName = state.displayDeviceName,
-                        onConnectNow = onConnectNow,
+                        status = telemetry.status,
+                        deviceName = uiState.displayDeviceName,
+                        onConnectNow = { onAction(PodsAction.ConnectAssociated) },
                     )
                 }
             }
 
             item(key = "hero") {
-                PodsHeroSection(
-                    leftBattery = state.leftBattery,
-                    rightBattery = state.rightBattery,
-                    caseBattery = state.caseBattery,
-                    leftPlacement = state.leftPlacement,
-                    rightPlacement = state.rightPlacement,
-                    isLidOpen = state.isLidOpen,
-                )
+                PodsHeroSection(telemetry = telemetry)
             }
 
             item(key = "noise_control") {
@@ -166,92 +165,132 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     ListeningModeBar(
-                        selectedMode = state.listeningMode,
-                        enabled = state.isAapConnected,
-                        onSelectMode = onSelectListeningMode,
+                        selectedMode = telemetry.listeningMode,
+                        capabilities = capabilities,
+                        enabled = telemetry.isAapConnected,
+                        onSelectMode = { onAction(PodsAction.SetListeningMode(it)) },
                     )
 
                     AnimatedVisibility(
-                        visible = state.listeningMode == ListeningMode.ADAPTIVE,
+                        visible = capabilities.supportsAdaptiveAudio &&
+                            telemetry.listeningMode == ListeningMode.ADAPTIVE,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
                     ) {
                         AdaptiveLevelPanel(
-                            level = state.adaptiveNoiseLevel,
-                            enabled = state.isAapConnected,
-                            onLevelCommitted = onAdaptiveNoiseLevelChange,
+                            level = telemetry.adaptiveNoiseLevel,
+                            enabled = telemetry.isAapConnected,
+                            onLevelCommitted = { onAction(PodsAction.SetAdaptiveNoiseLevel(it)) },
                         )
                     }
                 }
             }
 
-            item(key = "acoustic_toggles") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Acoustic Intelligence",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column {
-                            ListItem(
-                                headlineContent = {
-                                    Text("Noise Cancellation with one AirPod")
-                                },
-                                supportingContent = {
-                                    Text("Allow ANC, Transparency, and Adaptive with a single bud")
-                                },
-                                trailingContent = {
-                                    Switch(
-                                        checked = state.oneBudAncEnabled,
-                                        onCheckedChange = onOneBudAncChange,
+            if (capabilities.supportsOneBudAnc || capabilities.supportsConversationAwareness) {
+                item(key = "acoustic_toggles") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Acoustic Intelligence",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Column {
+                                if (capabilities.supportsOneBudAnc) {
+                                    ListItem(
+                                        modifier = Modifier
+                                            .clip(
+                                                if (capabilities.supportsConversationAwareness) {
+                                                    RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                                                } else {
+                                                    RoundedCornerShape(24.dp)
+                                                },
+                                            )
+                                            .toggleable(
+                                                value = prefs.oneBudAncEnabled,
+                                                role = Role.Switch,
+                                                onValueChange = { onAction(PodsAction.SetOneBudAnc(it)) },
+                                            ),
+                                        headlineContent = {
+                                            Text("Noise Cancellation with one AirPod")
+                                        },
+                                        supportingContent = {
+                                            Text(
+                                                if (telemetry.isAapConnected) {
+                                                    "Allow ANC, Transparency, and Adaptive with a single bud"
+                                                } else {
+                                                    "Saved preference · applies automatically when connected"
+                                                },
+                                            )
+                                        },
+                                        trailingContent = {
+                                            Switch(
+                                                checked = prefs.oneBudAncEnabled,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        colors = ListItemDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
                                     )
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                            ListItem(
-                                headlineContent = {
-                                    Text("Conversation Awareness")
-                                },
-                                supportingContent = {
-                                    Text("Lower media volume and switch to voice clarity when speaking")
-                                },
-                                trailingContent = {
-                                    Switch(
-                                        checked = state.conversationAwarenessEnabled,
-                                        enabled = state.isAapConnected,
-                                        onCheckedChange = onConversationAwarenessChange,
+                                }
+
+                                if (capabilities.supportsOneBudAnc && capabilities.supportsConversationAwareness) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                     )
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            )
+                                }
+
+                                if (capabilities.supportsConversationAwareness) {
+                                    ListItem(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                            .toggleable(
+                                                value = telemetry.conversationAwarenessEnabled,
+                                                enabled = telemetry.isAapConnected,
+                                                role = Role.Switch,
+                                                onValueChange = {
+                                                    onAction(PodsAction.SetConversationAwareness(it))
+                                                },
+                                            ),
+                                        headlineContent = {
+                                            Text("Conversation Awareness")
+                                        },
+                                        supportingContent = {
+                                            Text("Lower media volume and boost voices when speaking")
+                                        },
+                                        trailingContent = {
+                                            Switch(
+                                                checked = telemetry.conversationAwarenessEnabled,
+                                                enabled = telemetry.isAapConnected,
+                                                onCheckedChange = null,
+                                            )
+                                        },
+                                        colors = ListItemDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
             item(key = "automation_and_lab") {
-                val graceLabel = formatGraceLabel(state.autoResumeGraceSeconds)
-                val autoSummary = if (state.autoPauseEnabled) {
-                    "1-bud out · $graceLabel resume"
+                val autoSummary = if (prefs.autoPauseEnabled) {
+                    "1-bud out · ${prefs.autoResumeGrace.shortLabel} resume (saved pref · active M2)"
                 } else {
-                    "Auto-pause off"
+                    "Auto-pause off (saved pref · active M2)"
                 }
                 val transportSummary = when {
-                    state.isAapConnected -> "AAP L2CAP 0x1001 (${state.l2capStrategy ?: "active"})"
-                    state.detectedBleModelHex != null -> "BLE ${state.detectedBleModelHex} · Ready to connect"
+                    telemetry.isAapConnected -> "AAP L2CAP 0x1001 (${telemetry.l2capStrategy ?: "active"})"
+                    telemetry.detectedBleModelHex != null -> "BLE ${telemetry.detectedBleModelHex} · Ready to connect"
                     else -> "Diagnostics, CDM association & packet log"
                 }
 
@@ -326,12 +365,12 @@ fun HomeScreen(
 
     if (showAutomationSheet) {
         AutomationBottomSheet(
-            autoPauseEnabled = state.autoPauseEnabled,
-            autoResumeGraceSeconds = state.autoResumeGraceSeconds,
-            autoConnectOnLidOpen = state.autoConnectOnLidOpen,
-            onAutoPauseChange = onAutoPauseChange,
-            onAutoResumeGraceChange = onAutoResumeGraceChange,
-            onAutoConnectLidChange = onAutoConnectLidChange,
+            autoPauseEnabled = prefs.autoPauseEnabled,
+            autoResumeGrace = prefs.autoResumeGrace,
+            autoConnectOnLidOpen = prefs.autoConnectOnLidOpen,
+            onAutoPauseChange = { onAction(PodsAction.SetAutoPause(it)) },
+            onAutoResumeGraceChange = { onAction(PodsAction.SetAutoResumeGrace(it)) },
+            onAutoConnectLidChange = { onAction(PodsAction.SetAutoConnectOnLidOpen(it)) },
             onDismiss = { showAutomationSheet = false },
         )
     }
@@ -401,17 +440,16 @@ private fun ConnectPromptRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (status == ConnectionStatus.CONNECTING_L2CAP) {
-                        "Connecting to $deviceName…"
-                    } else {
-                        "Open L2CAP channel for 1% battery & ANC"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
+            Text(
+                text = if (status == ConnectionStatus.CONNECTING_L2CAP) {
+                    "Connecting to $deviceName…"
+                } else {
+                    "Open L2CAP channel for 1% battery & ANC"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
             Spacer(modifier = Modifier.width(12.dp))
             TextButton(
                 onClick = onConnectNow,
@@ -471,21 +509,13 @@ private fun AdaptiveLevelPanel(
 @Composable
 private fun AutomationBottomSheet(
     autoPauseEnabled: Boolean,
-    autoResumeGraceSeconds: Int,
+    autoResumeGrace: AutoResumeGrace,
     autoConnectOnLidOpen: Boolean,
     onAutoPauseChange: (Boolean) -> Unit,
-    onAutoResumeGraceChange: (Int) -> Unit,
+    onAutoResumeGraceChange: (AutoResumeGrace) -> Unit,
     onAutoConnectLidChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val graceOptions = listOf(
-        30 to "30s",
-        60 to "60s",
-        120 to "2 min",
-        -1 to "Always",
-        0 to "Off",
-    )
-
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -498,13 +528,25 @@ private fun AutomationBottomSheet(
                 text = "Auto play & pause",
                 style = MaterialTheme.typography.titleLarge,
             )
+            Text(
+                text = "Preferences are saved now; live media & lid-open automation activates in Milestone 2.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             ListItem(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = autoPauseEnabled,
+                        role = Role.Switch,
+                        onValueChange = onAutoPauseChange,
+                    ),
                 headlineContent = { Text("Pause when 1 AirPod removed") },
                 supportingContent = { Text("Pauses media when either bud leaves your ear") },
                 trailingContent = {
                     Switch(
                         checked = autoPauseEnabled,
-                        onCheckedChange = onAutoPauseChange,
+                        onCheckedChange = null,
                     )
                 },
             )
@@ -517,23 +559,36 @@ private fun AutomationBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                graceOptions.forEach { (seconds, label) ->
+                listOf(
+                    AutoResumeGrace.SEC_30,
+                    AutoResumeGrace.SEC_60,
+                    AutoResumeGrace.MIN_2,
+                    AutoResumeGrace.ALWAYS,
+                    AutoResumeGrace.OFF,
+                ).forEach { option ->
                     FilterChip(
-                        selected = autoResumeGraceSeconds == seconds,
-                        onClick = { onAutoResumeGraceChange(seconds) },
-                        label = { Text(label) },
+                        selected = autoResumeGrace == option,
+                        onClick = { onAutoResumeGraceChange(option) },
+                        label = { Text(option.label) },
                         enabled = autoPauseEnabled,
                     )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ListItem(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = autoConnectOnLidOpen,
+                        role = Role.Switch,
+                        onValueChange = onAutoConnectLidChange,
+                    ),
                 headlineContent = { Text("Auto-connect on lid open") },
                 supportingContent = { Text("Connect audio & AAP as soon as the case lid opens") },
                 trailingContent = {
                     Switch(
                         checked = autoConnectOnLidOpen,
-                        onCheckedChange = onAutoConnectLidChange,
+                        onCheckedChange = null,
                     )
                 },
             )
@@ -549,11 +604,4 @@ private fun statusColor(status: ConnectionStatus) = when (status) {
     ConnectionStatus.CONNECTING_L2CAP,
     -> MaterialTheme.colorScheme.primary
     ConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-private fun formatGraceLabel(seconds: Int): String = when (seconds) {
-    0 -> "no"
-    -1 -> "always"
-    120 -> "2m"
-    else -> "${seconds}s"
 }

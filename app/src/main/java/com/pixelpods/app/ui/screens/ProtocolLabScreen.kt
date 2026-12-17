@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,20 +18,19 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,16 +39,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pixelpods.app.BuildConfig
+import com.pixelpods.app.bluetooth.BluetoothPermissions
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.LogDirection
-import com.pixelpods.app.model.PodsState
+import com.pixelpods.app.model.PodsAction
+import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.model.ProtocolLogEntry
 import com.pixelpods.app.ui.icons.PixelPodsIcons
 import com.pixelpods.app.ui.theme.MonospaceTelemetryStyle
@@ -57,21 +63,22 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProtocolLabScreen(
-    state: PodsState,
+    uiState: PodsUiState,
+    protocolLog: List<ProtocolLogEntry>,
     onBack: () -> Unit,
     onRefreshDevices: () -> Unit,
-    onSelectAndConnect: (address: String, name: String) -> Unit,
+    onAction: (PodsAction) -> Unit,
     onAssociateCdm: (address: String) -> Unit,
-    onResendHandshake: () -> Unit,
-    onSelectMode: (ListeningMode) -> Unit,
-    onToggleOneBudAnc: () -> Unit,
-    onDisconnect: () -> Unit,
-    onClearLogs: () -> Unit,
     copyableLogs: () -> String,
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val telemetry = uiState.telemetry
+    val prefs = uiState.preferences
+    var rawHexInput by remember { mutableStateOf("04 00 04 00 09 00 34 01 00 00 00") }
+
+    val navInsets = WindowInsets.navigationBars.asPaddingValues()
 
     Scaffold(
         topBar = {
@@ -96,14 +103,17 @@ fun ProtocolLabScreen(
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                .padding(innerPadding),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 12.dp,
+                end = 16.dp,
+                bottom = 16.dp + navInsets.calculateBottomPadding(),
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "telemetry") {
@@ -121,11 +131,17 @@ fun ProtocolLabScreen(
                             text = "Transport Telemetry",
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        TelemetryRow("Status", state.status.label)
-                        TelemetryRow("L2CAP Strategy", state.l2capStrategy ?: "Not connected")
-                        TelemetryRow("BLE Model ID", state.detectedBleModelHex ?: "--")
-                        TelemetryRow("Android 17 CDM", if (state.isCdmAssociated) "Associated" else "Not associated")
-                        state.lastError?.let { error ->
+                        TelemetryRow("Status", telemetry.status.label)
+                        TelemetryRow("L2CAP Strategy", telemetry.l2capStrategy ?: "Not connected")
+                        TelemetryRow("HiddenApiBypass", telemetry.hiddenApiBypassStatus)
+                        TelemetryRow("BLE Model ID", telemetry.detectedBleModelHex ?: "--")
+                        TelemetryRow("BLE Bytes [5..8]", telemetry.bleRawStatusBytesHex ?: "--")
+                        TelemetryRow("Primary Bud", if (telemetry.isPrimaryLeft) "Left" else "Right")
+                        TelemetryRow("Android 17 CDM", if (uiState.isCdmAssociated) "Associated" else "Not associated")
+                        if (telemetry.metadataStrings.isNotEmpty()) {
+                            TelemetryRow("Metadata (0x1D)", telemetry.metadataStrings.joinToString(" · "))
+                        }
+                        telemetry.lastError?.let { error ->
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = error,
@@ -148,9 +164,9 @@ fun ProtocolLabScreen(
                         shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        if (state.bondedDevices.isEmpty()) {
+                        if (uiState.bondedDevices.isEmpty()) {
                             Text(
-                                text = if (state.hasBluetoothPermissions) {
+                                text = if (uiState.hasBluetoothPermissions) {
                                     "No paired Bluetooth devices found. Pair your AirPods Pro 3 in Pixel Bluetooth settings first."
                                 } else {
                                     "Grant Bluetooth permissions on the Home screen first."
@@ -161,10 +177,19 @@ fun ProtocolLabScreen(
                             )
                         } else {
                             Column {
-                                state.bondedDevices.forEachIndexed { index, device ->
-                                    val isSelected = device.address.equals(state.associatedAddress, ignoreCase = true)
-                                    ListItem(
-                                        leadingContent = {
+                                uiState.bondedDevices.forEachIndexed { index, device ->
+                                    val isSelected = device.address.equals(prefs.associatedAddress, ignoreCase = true)
+                                    val displayAddr = BluetoothPermissions.redactAddress(device.address, BuildConfig.DEBUG)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
                                             Icon(
                                                 imageVector = PixelPodsIcons.Bluetooth,
                                                 contentDescription = null,
@@ -174,33 +199,39 @@ fun ProtocolLabScreen(
                                                     MaterialTheme.colorScheme.onSurfaceVariant
                                                 },
                                             )
-                                        },
-                                        headlineContent = { Text(device.name) },
-                                        supportingContent = {
-                                            Text(
-                                                text = if (isSelected) "Selected · ${device.address}" else device.address,
-                                                style = MonospaceTelemetryStyle,
-                                            )
-                                        },
-                                        trailingContent = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                if (!isSelected || !state.isCdmAssociated) {
-                                                    OutlinedButton(onClick = { onAssociateCdm(device.address) }) {
-                                                        Text("CDM")
-                                                    }
-                                                }
-                                                FilledTonalButton(
-                                                    onClick = { onSelectAndConnect(device.address, device.name) },
-                                                ) {
-                                                    Text("Connect")
-                                                }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = device.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                )
+                                                Text(
+                                                    text = if (isSelected) "Selected · $displayAddr" else displayAddr,
+                                                    style = MonospaceTelemetryStyle,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
                                             }
-                                        },
-                                        colors = ListItemDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        ),
-                                    )
-                                    if (index < state.bondedDevices.lastIndex) {
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (!isSelected || !uiState.isCdmAssociated) {
+                                                OutlinedButton(onClick = { onAssociateCdm(device.address) }) {
+                                                    Text("Associate CDM")
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    onAction(PodsAction.SelectAndConnect(device.address, device.name))
+                                                },
+                                            ) {
+                                                Text("Connect L2CAP")
+                                            }
+                                        }
+                                    }
+                                    if (index < uiState.bondedDevices.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(horizontal = 16.dp),
                                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
@@ -225,40 +256,63 @@ fun ProtocolLabScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         AssistChip(
-                            onClick = onResendHandshake,
-                            enabled = state.isAapConnected,
+                            onClick = { onAction(PodsAction.ResendHandshake) },
+                            enabled = telemetry.isAapConnected,
                             label = { Text("Handshake") },
                         )
+                        ListeningMode.entries.forEach { mode ->
+                            AssistChip(
+                                onClick = { onAction(PodsAction.SetListeningMode(mode)) },
+                                enabled = telemetry.isAapConnected,
+                                label = { Text(mode.label) },
+                            )
+                        }
                         AssistChip(
-                            onClick = { onSelectMode(ListeningMode.OFF) },
-                            enabled = state.isAapConnected,
-                            label = { Text("Off") },
+                            onClick = { onAction(PodsAction.SendAllowOff(true)) },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Allow Off (0x34)") },
                         )
                         AssistChip(
-                            onClick = { onSelectMode(ListeningMode.TRANSPARENCY) },
-                            enabled = state.isAapConnected,
-                            label = { Text("Transparency") },
-                        )
-                        AssistChip(
-                            onClick = { onSelectMode(ListeningMode.ADAPTIVE) },
-                            enabled = state.isAapConnected,
-                            label = { Text("Adaptive") },
-                        )
-                        AssistChip(
-                            onClick = { onSelectMode(ListeningMode.ANC) },
-                            enabled = state.isAapConnected,
-                            label = { Text("ANC") },
-                        )
-                        AssistChip(
-                            onClick = onToggleOneBudAnc,
-                            enabled = state.isAapConnected,
+                            onClick = { onAction(PodsAction.SetOneBudAnc(!prefs.oneBudAncEnabled)) },
+                            enabled = telemetry.isAapConnected,
                             label = { Text("Toggle 1-Bud ANC") },
                         )
                         AssistChip(
-                            onClick = onDisconnect,
-                            enabled = state.isAapConnected,
+                            onClick = {
+                                onAction(
+                                    PodsAction.SetConversationAwareness(!telemetry.conversationAwarenessEnabled),
+                                )
+                            },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Toggle Conv. Awareness") },
+                        )
+                        AssistChip(
+                            onClick = { onAction(PodsAction.Disconnect) },
+                            enabled = telemetry.isAapConnected,
                             label = { Text("Disconnect") },
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = rawHexInput,
+                            onValueChange = { rawHexInput = it },
+                            label = { Text("Raw Hex TX") },
+                            textStyle = MonospaceTelemetryStyle,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { onAction(PodsAction.SendRawHex(rawHexInput)) },
+                            enabled = telemetry.isAapConnected,
+                            modifier = Modifier.height(52.dp),
+                        ) {
+                            Text("Send")
+                        }
                     }
                 }
             }
@@ -270,7 +324,7 @@ fun ProtocolLabScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Packet Log (${state.protocolLog.size})",
+                        text = "Packet Log (${protocolLog.size})",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -284,7 +338,7 @@ fun ProtocolLabScreen(
                                     snackbarHostState.showSnackbar("Protocol log copied")
                                 }
                             },
-                            enabled = state.protocolLog.isNotEmpty(),
+                            enabled = protocolLog.isNotEmpty(),
                         ) {
                             Icon(
                                 imageVector = PixelPodsIcons.Copy,
@@ -295,8 +349,8 @@ fun ProtocolLabScreen(
                             Text("Copy")
                         }
                         TextButton(
-                            onClick = onClearLogs,
-                            enabled = state.protocolLog.isNotEmpty(),
+                            onClick = { onAction(PodsAction.ClearLogs) },
+                            enabled = protocolLog.isNotEmpty(),
                         ) {
                             Text("Clear")
                         }
@@ -304,18 +358,18 @@ fun ProtocolLabScreen(
                 }
             }
 
-            if (state.protocolLog.isEmpty()) {
+            if (protocolLog.isEmpty()) {
                 item(key = "empty_log") {
                     Text(
-                        text = "Open your AirPods case or tap Connect above to inspect live BLE 0x2720 and AAP L2CAP frames.",
+                        text = "Open your AirPods case or tap Connect L2CAP above to inspect live BLE 0x2720 and AAP L2CAP frames.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else {
                 items(
-                    items = state.protocolLog,
-                    key = { "${it.timestampMs}-${it.direction}-${it.summary}-${it.hex}" },
+                    items = protocolLog,
+                    key = { it.id },
                 ) { entry ->
                     LogRow(entry)
                 }
@@ -335,6 +389,7 @@ private fun TelemetryRow(label: String, value: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,

@@ -2,15 +2,17 @@ package com.pixelpods.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,27 +27,33 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pixelpods.app.model.HeadphoneCapabilities
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.ui.icons.PixelPodsIcons
 
 @Composable
 fun ListeningModeBar(
     selectedMode: ListeningMode,
+    capabilities: HeadphoneCapabilities,
     enabled: Boolean,
     onSelectMode: (ListeningMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val modes = listOf(
-        ModeItem(ListeningMode.OFF, "Off", PixelPodsIcons.NoiseOff),
-        ModeItem(ListeningMode.TRANSPARENCY, "Transparent", PixelPodsIcons.Transparency),
-        ModeItem(ListeningMode.ADAPTIVE, "Adaptive", PixelPodsIcons.AdaptiveAudio),
-        ModeItem(ListeningMode.ANC, "ANC", PixelPodsIcons.AncOn),
-    )
+    val modes = buildList {
+        add(ModeItem(ListeningMode.OFF, "Off", PixelPodsIcons.NoiseOff))
+        if (capabilities.supportsTransparency) {
+            add(ModeItem(ListeningMode.TRANSPARENCY, "Transparent", PixelPodsIcons.Transparency))
+        }
+        if (capabilities.supportsAdaptiveAudio) {
+            add(ModeItem(ListeningMode.ADAPTIVE, "Adaptive", PixelPodsIcons.AdaptiveAudio))
+        }
+        if (capabilities.supportsAnc) {
+            add(ModeItem(ListeningMode.ANC, "ANC", PixelPodsIcons.AncOn))
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -55,6 +63,7 @@ fun ListeningModeBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -82,10 +91,10 @@ fun ListeningModeBar(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(64.dp)
+                        .heightIn(min = 64.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .semantics { selected = isSelected }
-                        .clickable(
+                        .selectable(
+                            selected = isSelected,
                             enabled = enabled,
                             role = Role.RadioButton,
                         ) {
@@ -98,13 +107,13 @@ fun ListeningModeBar(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
                             imageVector = item.icon,
-                            contentDescription = item.label,
+                            contentDescription = null,
                             tint = contentColor,
                             modifier = Modifier.size(20.dp),
                         )

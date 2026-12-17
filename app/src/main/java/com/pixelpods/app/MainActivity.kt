@@ -39,12 +39,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        pendingCdmAddress = savedInstanceState?.getString(KEY_PENDING_CDM_ADDRESS)
         val repo = repository()
-        repo.refreshPermissionsAndDevices()
 
         setContent {
             PixelPodsTheme {
-                val state by repo.state.collectAsStateWithLifecycle()
+                val uiState by repo.uiState.collectAsStateWithLifecycle()
+                val protocolLog by repo.protocolLog.collectAsStateWithLifecycle()
                 val navController = rememberNavController()
 
                 NavHost(
@@ -53,45 +54,37 @@ class MainActivity : ComponentActivity() {
                 ) {
                     composable(ROUTE_HOME) {
                         HomeScreen(
-                            state = state,
+                            uiState = uiState,
                             onRequestPermissions = ::requestRequiredPermissions,
-                            onConnectNow = { repo.connectAssociatedDevice() },
-                            onSelectListeningMode = { repo.setListeningMode(it) },
-                            onAdaptiveNoiseLevelChange = { repo.setAdaptiveNoiseLevel(it) },
-                            onOneBudAncChange = { repo.setOneBudAnc(it) },
-                            onConversationAwarenessChange = { repo.setConversationAwareness(it) },
-                            onAutoPauseChange = { repo.setAutoPauseEnabled(it) },
-                            onAutoResumeGraceChange = { repo.setAutoResumeGraceSeconds(it) },
-                            onAutoConnectLidChange = { repo.setAutoConnectOnLidOpen(it) },
+                            onAction = repo::dispatch,
                             onOpenProtocolLab = { navController.navigate(ROUTE_PROTOCOL_LAB) },
                         )
                     }
 
                     composable(ROUTE_PROTOCOL_LAB) {
                         ProtocolLabScreen(
-                            state = state,
+                            uiState = uiState,
+                            protocolLog = protocolLog,
                             onBack = { navController.popBackStack() },
                             onRefreshDevices = { repo.refreshPermissionsAndDevices() },
-                            onSelectAndConnect = { address, name ->
-                                repo.selectDeviceAndConnect(address, name)
-                            },
+                            onAction = repo::dispatch,
                             onAssociateCdm = { address ->
                                 pendingCdmAddress = address
                                 repo.requestCompanionAssociation(address) { sender ->
                                     cdmLauncher.launch(IntentSenderRequest.Builder(sender).build())
                                 }
                             },
-                            onResendHandshake = { repo.resendHandshake() },
-                            onSelectMode = { repo.setListeningMode(it) },
-                            onToggleOneBudAnc = { repo.setOneBudAnc(!state.oneBudAncEnabled) },
-                            onDisconnect = { repo.disconnect() },
-                            onClearLogs = { repo.clearLogs() },
                             copyableLogs = { repo.copyableLogsText() },
                         )
                     }
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_CDM_ADDRESS, pendingCdmAddress)
     }
 
     override fun onResume() {
@@ -110,5 +103,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val ROUTE_HOME = "home"
         const val ROUTE_PROTOCOL_LAB = "protocol_lab"
+        const val KEY_PENDING_CDM_ADDRESS = "pending_cdm_address"
     }
 }
