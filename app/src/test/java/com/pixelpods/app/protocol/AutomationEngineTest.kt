@@ -186,12 +186,13 @@ class AutomationEngineTest {
         )
         assertNull(weak.effect)
 
-        // Strong rising edge -> connects
+        // Strong rising edge -> connects AND shows case-open popup
         val opened = AutomationEngine.onBleLidState(
             lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 3_000L,
         )
         lidState = opened.state
         assertEquals(AutomationEffect.AutoConnectAudio("AA:BB:CC:DD:EE:FF"), opened.effect)
+        assertEquals(true, opened.showPopup)
 
         // Close & reopen within 10s cooldown -> suppressed
         lidState = AutomationEngine.onBleLidState(
@@ -201,5 +202,16 @@ class AutomationEngineTest {
             lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 8_000L,
         )
         assertNull(tooSoon.effect)
+        assertEquals(false, tooSoon.showPopup)
+
+        // After cooldown with caseOpenPopupEnabled = false -> no popup
+        lidState = AutomationEngine.onBleLidState(
+            lidState, isLidOpen = false, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 15_000L,
+        ).state
+        val noPopupPrefs = defaultPrefs.copy(caseOpenPopupEnabled = false)
+        val silentOpen = AutomationEngine.onBleLidState(
+            lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = noPopupPrefs, nowMs = 20_000L,
+        )
+        assertEquals(false, silentOpen.showPopup)
     }
 }

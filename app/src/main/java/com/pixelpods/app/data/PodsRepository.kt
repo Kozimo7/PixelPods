@@ -90,6 +90,9 @@ class PodsRepository(
     private val _lowBatteryAlerts = MutableSharedFlow<LowBatteryAlert>(extraBufferCapacity = 16)
     val lowBatteryAlerts: SharedFlow<LowBatteryAlert> = _lowBatteryAlerts.asSharedFlow()
 
+    private val _caseOpenEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val caseOpenEvents: SharedFlow<Unit> = _caseOpenEvents.asSharedFlow()
+
     private var earAutomationState = EarAutomationState()
     private var lidAutomationState = LidAutomationState()
     private var batteryAlertState = BatteryAlertState()
@@ -154,6 +157,9 @@ class PodsRepository(
             is PodsAction.SetAutoResumeGrace -> updatePreferences { it.copy(autoResumeGrace = action.grace) }
             is PodsAction.SetAutoConnectOnLidOpen -> updatePreferences {
                 it.copy(autoConnectOnLidOpen = action.enabled)
+            }
+            is PodsAction.SetCaseOpenPopup -> updatePreferences {
+                it.copy(caseOpenPopupEnabled = action.enabled)
             }
             is PodsAction.SetPressHoldModes -> {
                 if (action.modes.size >= 2) {
@@ -403,6 +409,10 @@ class PodsRepository(
             if (!aapTransport.isActiveOrConnecting) {
                 aapTransport.connect(effect.address)
             }
+        }
+        if (lidResult.showPopup) {
+            appendLog(LogDirection.SYS, "Case-open sheet triggered")
+            _caseOpenEvents.tryEmit(Unit)
         }
     }
 

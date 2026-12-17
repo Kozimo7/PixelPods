@@ -235,6 +235,7 @@ sealed interface PodsAction {
     data class SetAutoPause(val enabled: Boolean) : PodsAction
     data class SetAutoResumeGrace(val grace: AutoResumeGrace) : PodsAction
     data class SetAutoConnectOnLidOpen(val enabled: Boolean) : PodsAction
+    data class SetCaseOpenPopup(val enabled: Boolean) : PodsAction
     data class SetPressHoldModes(val modes: Set<ListeningMode>) : PodsAction
     data class SetSwipeVolume(val enabled: Boolean) : PodsAction
     data class SetPressSpeed(val speed: PressSpeed) : PodsAction

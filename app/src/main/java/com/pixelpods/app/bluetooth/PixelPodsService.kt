@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.pixelpods.app.MainActivity
 import com.pixelpods.app.PixelPodsApp
@@ -24,6 +25,8 @@ import com.pixelpods.app.model.HeadphoneCapabilities
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.PodsAction
 import com.pixelpods.app.model.PodsUiState
+import com.pixelpods.app.ui.CaseOpenSheetActivity
+import com.pixelpods.app.widget.PixelPodsWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +42,7 @@ class PixelPodsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
     private var alertJob: Job? = null
+    private var caseOpenJob: Job? = null
     private var bleScanner: BleContinuityScanner? = null
 
     @Volatile
@@ -116,6 +120,7 @@ class PixelPodsService : Service() {
                     }
 
                     PixelPodsTileService.requestUpdate(this@PixelPodsService)
+                    PixelPodsWidget.requestUpdate(this@PixelPodsService)
 
                     if (foregroundStarted && BluetoothPermissions.hasConnect(this@PixelPodsService)) {
                         getSystemService(NotificationManager::class.java)
@@ -129,6 +134,12 @@ class PixelPodsService : Service() {
                 if (BluetoothPermissions.hasNotifications(this@PixelPodsService)) {
                     postLowBatteryNotification(alert)
                 }
+            }
+        }
+
+        caseOpenJob = scope.launch {
+            repo.caseOpenEvents.collect {
+                handleCaseOpenEvent(repo.uiState.value)
             }
         }
     }
@@ -174,6 +185,7 @@ class PixelPodsService : Service() {
         foregroundStarted = false
         stateJob?.cancel()
         alertJob?.cancel()
+        caseOpenJob?.cancel()
         bleScanner?.stop()
         runCatching { unregisterReceiver(btReceiver) }
         scope.cancel()
@@ -214,6 +226,49 @@ class PixelPodsService : Service() {
             }
             manager.createNotificationChannel(alertChannel)
         }
+        if (manager.getNotificationChannel(CASE_OPEN_CHANNEL_ID) == null) {
+            val caseOpenChannel = NotificationChannel(
+                CASE_OPEN_CHANNEL_ID,
+                getString(R.string.case_open_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = getString(R.string.case_open_channel_desc)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(caseOpenChannel)
+        }
+    }
+
+    private fun handleCaseOpenEvent(state: PodsUiState) {
+        val sheetIntent = Intent(this, CaseOpenSheetActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        if (Settings.canDrawOverlays(this)) {
+            runCatching { startActivity(sheetIntent) }
+            return
+        }
+
+        if (!BluetoothPermissions.hasNotifications(this)) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val pending = PendingIntent.getActivity(
+            this,
+            30,
+            sheetIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val t = state.telemetry
+        val left = t.leftBattery.clampedLevel?.let { "L $it%" } ?: "L --"
+        val right = t.rightBattery.clampedLevel?.let { "R $it%" } ?: "R --"
+        val casePct = t.caseBattery.clampedLevel?.let { "Case $it%" } ?: "Case --"
+        val notification = NotificationCompat.Builder(this, CASE_OPEN_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_pixelpods)
+            .setContentTitle("${state.displayDeviceName} ready")
+            .setContentText("$left  ·  $right  ·  $casePct")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setTimeoutAfter(12_000L)
+            .build()
+        manager.notify(CASE_OPEN_NOTIFICATION_ID, notification)
     }
 
     private fun postLowBatteryNotification(alert: com.pixelpods.app.protocol.LowBatteryAlert) {
@@ -334,8 +389,10 @@ class PixelPodsService : Service() {
     companion object {
         private const val CHANNEL_ID = "pixelpods_status"
         private const val ALERT_CHANNEL_ID = "pixelpods_alerts"
+        private const val CASE_OPEN_CHANNEL_ID = "pixelpods_case_open"
         private const val NOTIFICATION_ID = 1001
         private const val ALERT_NOTIFICATION_BASE_ID = 2000
+        private const val CASE_OPEN_NOTIFICATION_ID = 3001
         private const val ACTION_SET_LISTENING_MODE = "com.pixelpods.app.action.SET_LISTENING_MODE"
         private const val EXTRA_MODE_BYTE = "mode_byte"
 

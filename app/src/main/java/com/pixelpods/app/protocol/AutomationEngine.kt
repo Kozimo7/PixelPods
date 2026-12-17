@@ -13,6 +13,7 @@ data class EarAutomationState(
 data class LidAutomationState(
     val lastLidOpen: Boolean? = null,
     val lastAutoConnectAtMs: Long = Long.MIN_VALUE,
+    val lastPopupAtMs: Long = Long.MIN_VALUE,
 )
 
 sealed interface AutomationEffect {
@@ -29,15 +30,17 @@ data class EarAutomationResult(
 data class LidAutomationResult(
     val state: LidAutomationState,
     val effect: AutomationEffect.AutoConnectAudio? = null,
+    val showPopup: Boolean = false,
 )
 
 /**
  * Deterministic, pure-Kotlin automation rules for in-ear auto-pause/resume (with configurable
- * grace window) and BLE lid-open auto-connect.
+ * grace window), BLE lid-open auto-connect, and case-open popup triggers.
  */
 object AutomationEngine {
     const val EAR_DEBOUNCE_MS = 350L
     const val LID_AUTOCONNECT_COOLDOWN_MS = 10_000L
+    const val LID_POPUP_COOLDOWN_MS = 10_000L
 
     fun onEarPlacementChanged(
         state: EarAutomationState,
@@ -133,22 +136,31 @@ object AutomationEngine {
         val risingEdge = (state.lastLidOpen == false && isLidOpen) ||
             (state.lastLidOpen == null && isLidOpen)
         val rssiOk = rssi == 0 || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM
-        val cooldownElapsed = state.lastAutoConnectAtMs == Long.MIN_VALUE ||
+        val connectCooldownOk = state.lastAutoConnectAtMs == Long.MIN_VALUE ||
             (nowMs - state.lastAutoConnectAtMs) >= LID_AUTOCONNECT_COOLDOWN_MS
+        val popupCooldownOk = state.lastPopupAtMs == Long.MIN_VALUE ||
+            (nowMs - state.lastPopupAtMs) >= LID_POPUP_COOLDOWN_MS
 
         val shouldConnect = risingEdge &&
             prefs.autoConnectOnLidOpen &&
             !isAapConnected &&
             !address.isNullOrBlank() &&
             rssiOk &&
-            cooldownElapsed
+            connectCooldownOk
+
+        val shouldShowPopup = risingEdge &&
+            prefs.caseOpenPopupEnabled &&
+            rssiOk &&
+            popupCooldownOk
 
         return LidAutomationResult(
             state = state.copy(
                 lastLidOpen = isLidOpen,
                 lastAutoConnectAtMs = if (shouldConnect) nowMs else state.lastAutoConnectAtMs,
+                lastPopupAtMs = if (shouldShowPopup) nowMs else state.lastPopupAtMs,
             ),
             effect = if (shouldConnect) AutomationEffect.AutoConnectAudio(address!!) else null,
+            showPopup = shouldShowPopup,
         )
     }
 }

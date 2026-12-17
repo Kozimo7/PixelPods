@@ -52,8 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.ListeningMode
@@ -504,9 +508,11 @@ fun HomeScreen(
             autoPauseEnabled = prefs.autoPauseEnabled,
             autoResumeGrace = prefs.autoResumeGrace,
             autoConnectOnLidOpen = prefs.autoConnectOnLidOpen,
+            caseOpenPopupEnabled = prefs.caseOpenPopupEnabled,
             onAutoPauseChange = { onAction(PodsAction.SetAutoPause(it)) },
             onAutoResumeGraceChange = { onAction(PodsAction.SetAutoResumeGrace(it)) },
             onAutoConnectLidChange = { onAction(PodsAction.SetAutoConnectOnLidOpen(it)) },
+            onCaseOpenPopupChange = { onAction(PodsAction.SetCaseOpenPopup(it)) },
             onDismiss = { showAutomationSheet = false },
         )
     }
@@ -647,11 +653,16 @@ private fun AutomationBottomSheet(
     autoPauseEnabled: Boolean,
     autoResumeGrace: AutoResumeGrace,
     autoConnectOnLidOpen: Boolean,
+    caseOpenPopupEnabled: Boolean,
     onAutoPauseChange: (Boolean) -> Unit,
     onAutoResumeGraceChange: (AutoResumeGrace) -> Unit,
     onAutoConnectLidChange: (Boolean) -> Unit,
+    onCaseOpenPopupChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val hasOverlayPermission = Settings.canDrawOverlays(context)
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -723,6 +734,45 @@ private fun AutomationBottomSheet(
                     )
                 },
             )
+            ListItem(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .toggleable(
+                        value = caseOpenPopupEnabled,
+                        role = Role.Switch,
+                        onValueChange = onCaseOpenPopupChange,
+                    ),
+                headlineContent = { Text("Case-open popup sheet") },
+                supportingContent = {
+                    Text(
+                        if (hasOverlayPermission) {
+                            "System overlay active when opening the case"
+                        } else {
+                            "Shows a heads-up notification unless overlay is enabled"
+                        },
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = caseOpenPopupEnabled,
+                        onCheckedChange = null,
+                    )
+                },
+            )
+            if (caseOpenPopupEnabled && !hasOverlayPermission) {
+                TextButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}"),
+                            ),
+                        )
+                    },
+                ) {
+                    Text("Enable overlay permission (optional)")
+                }
+            }
         }
     }
 }
