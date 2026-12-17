@@ -42,6 +42,66 @@ enum class AutoResumeGrace(
     }
 }
 
+enum class PressSpeed(val aapByte: Byte, val label: String) {
+    DEFAULT(0x00, "Default"),
+    SLOWER(0x01, "Slower"),
+    SLOWEST(0x02, "Slowest");
+
+    companion object {
+        fun fromAapByte(value: Byte): PressSpeed? =
+            entries.firstOrNull { it.aapByte == value }
+    }
+}
+
+enum class HoldDuration(val aapByte: Byte, val label: String) {
+    DEFAULT(0x00, "Default"),
+    SHORTER(0x01, "Shorter"),
+    SHORTEST(0x02, "Shortest");
+
+    companion object {
+        fun fromAapByte(value: Byte): HoldDuration? =
+            entries.firstOrNull { it.aapByte == value }
+    }
+}
+
+enum class CallPressAction(val aapByte: Byte, val label: String) {
+    SINGLE_PRESS(0x02, "Press once"),
+    DOUBLE_PRESS(0x03, "Press twice");
+
+    fun opposite(): CallPressAction = when (this) {
+        SINGLE_PRESS -> DOUBLE_PRESS
+        DOUBLE_PRESS -> SINGLE_PRESS
+    }
+
+    companion object {
+        fun fromAapByte(value: Byte): CallPressAction? =
+            entries.firstOrNull { it.aapByte == value }
+    }
+}
+
+enum class MicMode(val aapByte: Byte, val label: String) {
+    AUTOMATIC(0x00, "Automatic"),
+    ALWAYS_RIGHT(0x01, "Always Right"),
+    ALWAYS_LEFT(0x02, "Always Left");
+
+    companion object {
+        fun fromAapByte(value: Byte): MicMode? =
+            entries.firstOrNull { it.aapByte == value }
+    }
+}
+
+enum class FindBudsTarget(val label: String) {
+    LEFT("Left"),
+    RIGHT("Right"),
+    BOTH("Both"),
+}
+
+enum class BatteryComponent(val label: String) {
+    LEFT("Left AirPod"),
+    RIGHT("Right AirPod"),
+    CASE("Charging Case"),
+}
+
 data class BatteryReading(
     val level: Int? = null,
     val isCharging: Boolean = false,
@@ -109,6 +169,21 @@ data class PodsTelemetry(
     val conversationAwarenessEnabled: Boolean = false,
     val personalizedVolumeEnabled: Boolean = false,
     val loudSoundReductionEnabled: Boolean = false,
+    val pressHoldModes: Set<ListeningMode> = setOf(
+        ListeningMode.ANC,
+        ListeningMode.TRANSPARENCY,
+        ListeningMode.ADAPTIVE,
+    ),
+    val swipeVolumeEnabled: Boolean = true,
+    val pressSpeed: PressSpeed = PressSpeed.DEFAULT,
+    val holdDuration: HoldDuration = HoldDuration.DEFAULT,
+    val muteCallAction: CallPressAction = CallPressAction.SINGLE_PRESS,
+    val endCallAction: CallPressAction = CallPressAction.DOUBLE_PRESS,
+    val micMode: MicMode = MicMode.AUTOMATIC,
+    val toneVolume: Int = 100,
+    val caseSoundsEnabled: Boolean = true,
+    val activeFindSoundTarget: FindBudsTarget? = null,
+    val findSoundNotice: String? = null,
 ) {
     val isAapConnected: Boolean
         get() = status == ConnectionStatus.CONNECTED_AAP
@@ -131,6 +206,7 @@ data class PodsPreferences(
     val autoPauseEnabled: Boolean = true,
     val autoResumeGrace: AutoResumeGrace = AutoResumeGrace.SEC_60,
     val autoConnectOnLidOpen: Boolean = true,
+    val lowBatteryAlertsEnabled: Boolean = true,
     val caseOpenPopupEnabled: Boolean = true,
 )
 
@@ -159,6 +235,19 @@ sealed interface PodsAction {
     data class SetAutoPause(val enabled: Boolean) : PodsAction
     data class SetAutoResumeGrace(val grace: AutoResumeGrace) : PodsAction
     data class SetAutoConnectOnLidOpen(val enabled: Boolean) : PodsAction
+    data class SetPressHoldModes(val modes: Set<ListeningMode>) : PodsAction
+    data class SetSwipeVolume(val enabled: Boolean) : PodsAction
+    data class SetPressSpeed(val speed: PressSpeed) : PodsAction
+    data class SetHoldDuration(val duration: HoldDuration) : PodsAction
+    data class SetCallControls(val muteAction: CallPressAction, val endAction: CallPressAction) : PodsAction
+    data class SetMicMode(val mode: MicMode) : PodsAction
+    data class SetToneVolume(val level: Int) : PodsAction
+    data class SetCaseSounds(val enabled: Boolean) : PodsAction
+    data class SetLowBatteryAlerts(val enabled: Boolean) : PodsAction
+    data class RenameAirPods(val newName: String) : PodsAction
+    data class PlayFindSound(val target: FindBudsTarget) : PodsAction
+    data object StopFindSound : PodsAction
+    data object DismissFindSoundNotice : PodsAction
     data object ResendHandshake : PodsAction
     data class SendAllowOff(val enabled: Boolean) : PodsAction
     data class SendRawHex(val hex: String) : PodsAction

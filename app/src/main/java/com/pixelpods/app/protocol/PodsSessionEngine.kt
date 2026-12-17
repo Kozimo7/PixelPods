@@ -173,8 +173,39 @@ object PodsSessionEngine {
             current.copy(listeningMode = event.listeningMode),
         )
 
+        is AapEvent.ControlSettingUpdate.MicModeUpdate -> SessionTransition(
+            current.copy(micMode = event.micMode),
+        )
+
+        is AapEvent.ControlSettingUpdate.PressSpeedUpdate -> SessionTransition(
+            current.copy(pressSpeed = event.pressSpeed),
+        )
+
+        is AapEvent.ControlSettingUpdate.HoldDurationUpdate -> SessionTransition(
+            current.copy(holdDuration = event.holdDuration),
+        )
+
+        is AapEvent.ControlSettingUpdate.PressHoldModesUpdate -> SessionTransition(
+            current.copy(pressHoldModes = event.modes),
+        )
+
         is AapEvent.ControlSettingUpdate.OneBudAnc -> SessionTransition(
             current.copy(oneBudAncEnabled = event.enabled),
+        )
+
+        is AapEvent.ControlSettingUpdate.ToneVolumeUpdate -> SessionTransition(
+            current.copy(toneVolume = event.level),
+        )
+
+        is AapEvent.ControlSettingUpdate.CallControlsUpdate -> SessionTransition(
+            current.copy(
+                muteCallAction = event.muteAction,
+                endCallAction = event.endAction,
+            ),
+        )
+
+        is AapEvent.ControlSettingUpdate.SwipeVolumeUpdate -> SessionTransition(
+            current.copy(swipeVolumeEnabled = event.enabled),
         )
 
         is AapEvent.ControlSettingUpdate.PersonalizedVolume -> SessionTransition(
@@ -187,6 +218,10 @@ object PodsSessionEngine {
 
         is AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel -> SessionTransition(
             current.copy(adaptiveNoiseLevel = event.level),
+        )
+
+        is AapEvent.ControlSettingUpdate.CaseSoundsUpdate -> SessionTransition(
+            current.copy(caseSoundsEnabled = event.enabled),
         )
 
         is AapEvent.ControlSettingUpdate.LoudSoundReduction -> SessionTransition(

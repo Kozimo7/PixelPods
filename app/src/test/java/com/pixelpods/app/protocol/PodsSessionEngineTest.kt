@@ -1,11 +1,16 @@
 package com.pixelpods.app.protocol
 
 import com.pixelpods.app.model.BatteryReading
+import com.pixelpods.app.model.CallPressAction
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.HeadphoneModel
+import com.pixelpods.app.model.HoldDuration
+import com.pixelpods.app.model.ListeningMode
+import com.pixelpods.app.model.MicMode
 import com.pixelpods.app.model.PodsPreferences
 import com.pixelpods.app.model.PodsTelemetry
+import com.pixelpods.app.model.PressSpeed
 import com.pixelpods.app.model.TelemetrySource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -156,5 +161,32 @@ class PodsSessionEngineTest {
             input = SessionInput.InboundAapEvent(AapEvent.ControlSettingUpdate.LoudSoundReduction(true)),
         ).telemetry
         assertTrue(t2.loudSoundReductionEnabled)
+    }
+
+    @Test
+    fun updatesM3ControlsAndDeviceSettings() {
+        val base = PodsTelemetry(status = ConnectionStatus.CONNECTED_AAP)
+        val events = listOf(
+            AapEvent.ControlSettingUpdate.PressHoldModesUpdate(setOf(ListeningMode.ANC, ListeningMode.OFF)),
+            AapEvent.ControlSettingUpdate.SwipeVolumeUpdate(false),
+            AapEvent.ControlSettingUpdate.PressSpeedUpdate(PressSpeed.SLOWEST),
+            AapEvent.ControlSettingUpdate.HoldDurationUpdate(HoldDuration.SHORTER),
+            AapEvent.ControlSettingUpdate.CallControlsUpdate(CallPressAction.DOUBLE_PRESS, CallPressAction.SINGLE_PRESS),
+            AapEvent.ControlSettingUpdate.MicModeUpdate(MicMode.ALWAYS_RIGHT),
+            AapEvent.ControlSettingUpdate.ToneVolumeUpdate(70),
+            AapEvent.ControlSettingUpdate.CaseSoundsUpdate(false),
+        )
+        val updated = events.fold(base) { acc, ev ->
+            PodsSessionEngine.reduce(acc, PodsPreferences(), SessionInput.InboundAapEvent(ev)).telemetry
+        }
+        assertEquals(setOf(ListeningMode.ANC, ListeningMode.OFF), updated.pressHoldModes)
+        assertFalse(updated.swipeVolumeEnabled)
+        assertEquals(PressSpeed.SLOWEST, updated.pressSpeed)
+        assertEquals(HoldDuration.SHORTER, updated.holdDuration)
+        assertEquals(CallPressAction.DOUBLE_PRESS, updated.muteCallAction)
+        assertEquals(CallPressAction.SINGLE_PRESS, updated.endCallAction)
+        assertEquals(MicMode.ALWAYS_RIGHT, updated.micMode)
+        assertEquals(70, updated.toneVolume)
+        assertFalse(updated.caseSoundsEnabled)
     }
 }

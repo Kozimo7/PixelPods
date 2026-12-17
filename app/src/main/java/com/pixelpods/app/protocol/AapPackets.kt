@@ -1,8 +1,12 @@
 package com.pixelpods.app.protocol
 
 import com.pixelpods.app.model.BatteryReading
+import com.pixelpods.app.model.CallPressAction
 import com.pixelpods.app.model.EarPlacement
+import com.pixelpods.app.model.HoldDuration
 import com.pixelpods.app.model.ListeningMode
+import com.pixelpods.app.model.MicMode
+import com.pixelpods.app.model.PressSpeed
 import com.pixelpods.app.model.TelemetrySource
 
 sealed interface AapEvent {
@@ -25,10 +29,21 @@ sealed interface AapEvent {
 
     sealed interface ControlSettingUpdate : AapEvent {
         data class Mode(val listeningMode: ListeningMode) : ControlSettingUpdate
+        data class MicModeUpdate(val micMode: MicMode) : ControlSettingUpdate
+        data class PressSpeedUpdate(val pressSpeed: PressSpeed) : ControlSettingUpdate
+        data class HoldDurationUpdate(val holdDuration: HoldDuration) : ControlSettingUpdate
+        data class PressHoldModesUpdate(val modes: Set<ListeningMode>) : ControlSettingUpdate
         data class OneBudAnc(val enabled: Boolean) : ControlSettingUpdate
+        data class ToneVolumeUpdate(val level: Int) : ControlSettingUpdate
+        data class CallControlsUpdate(
+            val muteAction: CallPressAction,
+            val endAction: CallPressAction,
+        ) : ControlSettingUpdate
+        data class SwipeVolumeUpdate(val enabled: Boolean) : ControlSettingUpdate
         data class PersonalizedVolume(val enabled: Boolean) : ControlSettingUpdate
         data class ConversationAwareness(val enabled: Boolean) : ControlSettingUpdate
         data class AdaptiveNoiseLevel(val level: Int) : ControlSettingUpdate
+        data class CaseSoundsUpdate(val enabled: Boolean) : ControlSettingUpdate
         data class LoudSoundReduction(val enabled: Boolean) : ControlSettingUpdate
     }
 
@@ -53,14 +68,30 @@ sealed interface AapEvent {
             "Primary pod=${if (isLeftPrimary) "Left" else "Right"}"
         is ControlSettingUpdate.Mode ->
             "Mode=${listeningMode.label}"
+        is ControlSettingUpdate.MicModeUpdate ->
+            "Mic=${micMode.label}"
+        is ControlSettingUpdate.PressSpeedUpdate ->
+            "Press Speed=${pressSpeed.label}"
+        is ControlSettingUpdate.HoldDurationUpdate ->
+            "Hold Duration=${holdDuration.label}"
+        is ControlSettingUpdate.PressHoldModesUpdate ->
+            "Press & Hold=${modes.joinToString("/") { it.label }}"
         is ControlSettingUpdate.OneBudAnc ->
             "One-Bud ANC=$enabled"
+        is ControlSettingUpdate.ToneVolumeUpdate ->
+            "Tone Volume=$level%"
+        is ControlSettingUpdate.CallControlsUpdate ->
+            "Call Mute=${muteAction.label}, End=${endAction.label}"
+        is ControlSettingUpdate.SwipeVolumeUpdate ->
+            "Swipe Volume=$enabled"
         is ControlSettingUpdate.PersonalizedVolume ->
             "Personalized Volume=$enabled"
         is ControlSettingUpdate.ConversationAwareness ->
             "Conversation Awareness=$enabled"
         is ControlSettingUpdate.AdaptiveNoiseLevel ->
             "Adaptive Level=$level"
+        is ControlSettingUpdate.CaseSoundsUpdate ->
+            "Case Sounds=$enabled"
         is ControlSettingUpdate.LoudSoundReduction ->
             "Loud Sound Reduction=$enabled"
         is MetadataUpdate ->
@@ -74,6 +105,8 @@ sealed interface AapEvent {
  */
 object AapPackets {
     const val AAP_PSM = 0x1001
+    const val MIN_TONE_VOLUME = 15
+    const val MAX_RENAME_UTF8_BYTES = 32
 
     private val HEADER: ByteArray = byteArrayOf(0x04, 0x00, 0x04, 0x00)
     private val HANDSHAKE_ACK_PREFIX: ByteArray = byteArrayOf(0x01, 0x00, 0x04, 0x00)
@@ -84,13 +117,26 @@ object AapPackets {
     private const val OPCODE_CONTROL = 0x09
     private const val OPCODE_METADATA = 0x1D
 
+    private const val SUB_MIC_MODE = 0x01
     private const val SUB_LISTENING_MODE = 0x0D
+    private const val SUB_PRESS_SPEED = 0x17
+    private const val SUB_HOLD_DURATION = 0x18
+    private const val SUB_PRESS_HOLD_MODES = 0x1A
     private const val SUB_ONE_BUD_ANC = 0x1B
+    private const val SUB_TONE_VOLUME = 0x1F
+    private const val SUB_CALL_CONTROLS = 0x24
+    private const val SUB_SWIPE_VOLUME = 0x25
     private const val SUB_ADAPTIVE_VOLUME = 0x26
     private const val SUB_CONVERSATION_AWARENESS = 0x28
     private const val SUB_ADAPTIVE_LEVEL = 0x2E
+    private const val SUB_CASE_SOUNDS = 0x31
     private const val SUB_HEARING_ASSIST = 0x33
     private const val SUB_ALLOW_OFF = 0x34
+
+    private const val MASK_CYCLE_OFF = 0x01
+    private const val MASK_CYCLE_ANC = 0x02
+    private const val MASK_CYCLE_TRANSPARENCY = 0x04
+    private const val MASK_CYCLE_ADAPTIVE = 0x08
 
     private const val COMPONENT_RIGHT = 0x02
     private const val COMPONENT_LEFT = 0x04
@@ -119,11 +165,38 @@ object AapPackets {
         0xFF.toByte(), 0xFF.toByte(),
     )
 
+    fun setMicMode(mode: MicMode): ByteArray =
+        controlCommand(SUB_MIC_MODE, mode.aapByte)
+
     fun setListeningMode(mode: ListeningMode): ByteArray =
         controlCommand(SUB_LISTENING_MODE, mode.aapByte)
 
+    fun setPressSpeed(speed: PressSpeed): ByteArray =
+        controlCommand(SUB_PRESS_SPEED, speed.aapByte)
+
+    fun setHoldDuration(duration: HoldDuration): ByteArray =
+        controlCommand(SUB_HOLD_DURATION, duration.aapByte)
+
+    fun setPressHoldModes(modes: Set<ListeningMode>): ByteArray {
+        var mask = 0
+        if (ListeningMode.OFF in modes) mask = mask or MASK_CYCLE_OFF
+        if (ListeningMode.ANC in modes) mask = mask or MASK_CYCLE_ANC
+        if (ListeningMode.TRANSPARENCY in modes) mask = mask or MASK_CYCLE_TRANSPARENCY
+        if (ListeningMode.ADAPTIVE in modes) mask = mask or MASK_CYCLE_ADAPTIVE
+        return controlCommand(SUB_PRESS_HOLD_MODES, mask.toByte())
+    }
+
     fun setOneBudAnc(enabled: Boolean): ByteArray =
         controlCommand(SUB_ONE_BUD_ANC, toggleByte(enabled))
+
+    fun setToneVolume(level: Int): ByteArray =
+        controlCommand(SUB_TONE_VOLUME, level.coerceIn(MIN_TONE_VOLUME, 100).toByte())
+
+    fun setCallControls(muteAction: CallPressAction, endAction: CallPressAction): ByteArray =
+        controlCommand(SUB_CALL_CONTROLS, muteAction.aapByte, endAction.aapByte)
+
+    fun setSwipeVolume(enabled: Boolean): ByteArray =
+        controlCommand(SUB_SWIPE_VOLUME, toggleByte(enabled))
 
     fun setPersonalizedVolume(enabled: Boolean): ByteArray =
         controlCommand(SUB_ADAPTIVE_VOLUME, toggleByte(enabled))
@@ -134,18 +207,37 @@ object AapPackets {
     fun setAdaptiveNoiseLevel(level: Int): ByteArray =
         controlCommand(SUB_ADAPTIVE_LEVEL, level.coerceIn(0, 100).toByte())
 
+    fun setCaseSounds(enabled: Boolean): ByteArray =
+        controlCommand(SUB_CASE_SOUNDS, toggleByte(enabled))
+
     fun setLoudSoundReduction(enabled: Boolean): ByteArray =
         controlCommand(SUB_HEARING_ASSIST, toggleByte(enabled))
 
     fun setAllowOff(enabled: Boolean): ByteArray =
         controlCommand(SUB_ALLOW_OFF, toggleByte(enabled))
 
+    fun renameDevice(name: String): ByteArray? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val nameBytes = trimmed.encodeToByteArray()
+        if (nameBytes.size > MAX_RENAME_UTF8_BYTES) return null
+        val prefix = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00,
+            0x1A, 0x00, 0x01, nameBytes.size.toByte(),
+        )
+        return prefix + nameBytes
+    }
+
     private fun toggleByte(enabled: Boolean): Byte = if (enabled) 0x01 else 0x02
 
-    private fun controlCommand(subOpcode: Int, value: Byte): ByteArray = byteArrayOf(
+    private fun controlCommand(
+        subOpcode: Int,
+        data1: Byte,
+        data2: Byte = 0x00,
+    ): ByteArray = byteArrayOf(
         0x04, 0x00, 0x04, 0x00,
-        0x09, 0x00, subOpcode.toByte(), value,
-        0x00, 0x00, 0x00,
+        0x09, 0x00, subOpcode.toByte(), data1,
+        data2, 0x00, 0x00,
     )
 
     fun parseInbound(frame: ByteArray): AapEvent {
@@ -233,19 +325,56 @@ object AapPackets {
     private fun parseControlSetting(frame: ByteArray): AapEvent {
         if (frame.size < 8) return AapEvent.RawUnknown(toHexString(frame))
         val subOpcode = frame[6].toInt() and 0xFF
-        val value = frame[7]
-        val valueInt = value.toInt() and 0xFF
+        val data1 = frame[7]
+        val data1Int = data1.toInt() and 0xFF
 
         return when (subOpcode) {
-            SUB_LISTENING_MODE -> ListeningMode.fromAapByte(value)
+            SUB_MIC_MODE -> MicMode.fromAapByte(data1)
+                ?.let { AapEvent.ControlSettingUpdate.MicModeUpdate(it) }
+                ?: AapEvent.RawUnknown(toHexString(frame))
+
+            SUB_LISTENING_MODE -> ListeningMode.fromAapByte(data1)
                 ?.let { AapEvent.ControlSettingUpdate.Mode(it) }
                 ?: AapEvent.RawUnknown(toHexString(frame))
 
-            SUB_ONE_BUD_ANC -> AapEvent.ControlSettingUpdate.OneBudAnc(enabled = valueInt == 0x01)
-            SUB_ADAPTIVE_VOLUME -> AapEvent.ControlSettingUpdate.PersonalizedVolume(enabled = valueInt == 0x01)
-            SUB_CONVERSATION_AWARENESS -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = valueInt == 0x01)
-            SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = valueInt.coerceIn(0, 100))
-            SUB_HEARING_ASSIST -> AapEvent.ControlSettingUpdate.LoudSoundReduction(enabled = valueInt == 0x01)
+            SUB_PRESS_SPEED -> PressSpeed.fromAapByte(data1)
+                ?.let { AapEvent.ControlSettingUpdate.PressSpeedUpdate(it) }
+                ?: AapEvent.RawUnknown(toHexString(frame))
+
+            SUB_HOLD_DURATION -> HoldDuration.fromAapByte(data1)
+                ?.let { AapEvent.ControlSettingUpdate.HoldDurationUpdate(it) }
+                ?: AapEvent.RawUnknown(toHexString(frame))
+
+            SUB_PRESS_HOLD_MODES -> {
+                val modes = buildSet {
+                    if ((data1Int and MASK_CYCLE_OFF) != 0) add(ListeningMode.OFF)
+                    if ((data1Int and MASK_CYCLE_ANC) != 0) add(ListeningMode.ANC)
+                    if ((data1Int and MASK_CYCLE_TRANSPARENCY) != 0) add(ListeningMode.TRANSPARENCY)
+                    if ((data1Int and MASK_CYCLE_ADAPTIVE) != 0) add(ListeningMode.ADAPTIVE)
+                }
+                if (modes.isEmpty()) {
+                    AapEvent.RawUnknown(toHexString(frame))
+                } else {
+                    AapEvent.ControlSettingUpdate.PressHoldModesUpdate(modes)
+                }
+            }
+
+            SUB_ONE_BUD_ANC -> AapEvent.ControlSettingUpdate.OneBudAnc(enabled = data1Int == 0x01)
+            SUB_TONE_VOLUME -> AapEvent.ControlSettingUpdate.ToneVolumeUpdate(
+                level = data1Int.coerceIn(MIN_TONE_VOLUME, 100),
+            )
+            SUB_CALL_CONTROLS -> {
+                if (frame.size < 9) return AapEvent.RawUnknown(toHexString(frame))
+                val mute = CallPressAction.fromAapByte(data1) ?: return AapEvent.RawUnknown(toHexString(frame))
+                val end = CallPressAction.fromAapByte(frame[8]) ?: return AapEvent.RawUnknown(toHexString(frame))
+                AapEvent.ControlSettingUpdate.CallControlsUpdate(muteAction = mute, endAction = end)
+            }
+            SUB_SWIPE_VOLUME -> AapEvent.ControlSettingUpdate.SwipeVolumeUpdate(enabled = data1Int == 0x01)
+            SUB_ADAPTIVE_VOLUME -> AapEvent.ControlSettingUpdate.PersonalizedVolume(enabled = data1Int == 0x01)
+            SUB_CONVERSATION_AWARENESS -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = data1Int == 0x01)
+            SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = data1Int.coerceIn(0, 100))
+            SUB_CASE_SOUNDS -> AapEvent.ControlSettingUpdate.CaseSoundsUpdate(enabled = data1Int == 0x01)
+            SUB_HEARING_ASSIST -> AapEvent.ControlSettingUpdate.LoudSoundReduction(enabled = data1Int == 0x01)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }

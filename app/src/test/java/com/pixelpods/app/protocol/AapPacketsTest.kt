@@ -1,7 +1,11 @@
 package com.pixelpods.app.protocol
 
+import com.pixelpods.app.model.CallPressAction
 import com.pixelpods.app.model.EarPlacement
+import com.pixelpods.app.model.HoldDuration
 import com.pixelpods.app.model.ListeningMode
+import com.pixelpods.app.model.MicMode
+import com.pixelpods.app.model.PressSpeed
 import com.pixelpods.app.model.TelemetrySource
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -112,6 +116,47 @@ class AapPacketsTest {
         val lsr = AapPackets.parseInbound(AapPackets.setLoudSoundReduction(true))
             as AapEvent.ControlSettingUpdate.LoudSoundReduction
         assertTrue(lsr.enabled)
+
+        val modes = setOf(ListeningMode.ANC, ListeningMode.TRANSPARENCY, ListeningMode.ADAPTIVE)
+        val cycleUpdate = AapPackets.parseInbound(AapPackets.setPressHoldModes(modes))
+            as AapEvent.ControlSettingUpdate.PressHoldModesUpdate
+        assertEquals(modes, cycleUpdate.modes)
+
+        val swipe = AapPackets.parseInbound(AapPackets.setSwipeVolume(false))
+            as AapEvent.ControlSettingUpdate.SwipeVolumeUpdate
+        assertFalse(swipe.enabled)
+
+        val press = AapPackets.parseInbound(AapPackets.setPressSpeed(PressSpeed.SLOWER))
+            as AapEvent.ControlSettingUpdate.PressSpeedUpdate
+        assertEquals(PressSpeed.SLOWER, press.pressSpeed)
+
+        val hold = AapPackets.parseInbound(AapPackets.setHoldDuration(HoldDuration.SHORTEST))
+            as AapEvent.ControlSettingUpdate.HoldDurationUpdate
+        assertEquals(HoldDuration.SHORTEST, hold.holdDuration)
+
+        val call = AapPackets.parseInbound(
+            AapPackets.setCallControls(CallPressAction.DOUBLE_PRESS, CallPressAction.SINGLE_PRESS),
+        ) as AapEvent.ControlSettingUpdate.CallControlsUpdate
+        assertEquals(CallPressAction.DOUBLE_PRESS, call.muteAction)
+        assertEquals(CallPressAction.SINGLE_PRESS, call.endAction)
+
+        val mic = AapPackets.parseInbound(AapPackets.setMicMode(MicMode.ALWAYS_LEFT))
+            as AapEvent.ControlSettingUpdate.MicModeUpdate
+        assertEquals(MicMode.ALWAYS_LEFT, mic.micMode)
+
+        val tone = AapPackets.parseInbound(AapPackets.setToneVolume(5))
+            as AapEvent.ControlSettingUpdate.ToneVolumeUpdate
+        assertEquals(15, tone.level) // Clamped to MIN_TONE_VOLUME
+
+        val caseSounds = AapPackets.parseInbound(AapPackets.setCaseSounds(false))
+            as AapEvent.ControlSettingUpdate.CaseSoundsUpdate
+        assertFalse(caseSounds.enabled)
+
+        assertNull(AapPackets.renameDevice("   "))
+        assertNull(AapPackets.renameDevice("A".repeat(33)))
+        val renameBytes = AapPackets.renameDevice("  Cosmin Pods  ")!!
+        assertEquals(0x1A.toByte(), renameBytes[4])
+        assertEquals(11.toByte(), renameBytes[7])
 
         val metadataBytes = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x1D, 0x00) +
             "AirPods Pro 3".encodeToByteArray() + byteArrayOf(0x00) + "A3063".encodeToByteArray()
