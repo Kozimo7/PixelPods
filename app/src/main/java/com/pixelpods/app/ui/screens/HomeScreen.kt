@@ -56,8 +56,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.ListeningMode
@@ -765,7 +765,7 @@ private fun AutomationBottomSheet(
                         context.startActivity(
                             Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}"),
+                                "package:${context.packageName}".toUri(),
                             ),
                         )
                     },

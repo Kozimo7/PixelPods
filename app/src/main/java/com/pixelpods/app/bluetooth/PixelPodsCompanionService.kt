@@ -4,6 +4,7 @@ import android.companion.AssociationInfo
 import android.companion.CompanionDeviceManager
 import android.companion.CompanionDeviceService
 import android.companion.DevicePresenceEvent
+import androidx.annotation.RequiresApi
 import com.pixelpods.app.PixelPodsApp
 
 /**
@@ -12,6 +13,7 @@ import com.pixelpods.app.PixelPodsApp
  */
 class PixelPodsCompanionService : CompanionDeviceService() {
 
+    @RequiresApi(36)
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
         val cdm = getSystemService(CompanionDeviceManager::class.java)
         val address = cdm?.myAssociations

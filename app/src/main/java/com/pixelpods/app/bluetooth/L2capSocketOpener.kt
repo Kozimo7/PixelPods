@@ -21,7 +21,8 @@ sealed interface L2capOpenResult {
 object L2capSocketOpener {
     private const val TYPE_L2CAP = 3
 
-    @SuppressLint("MissingPermission", "DiscagedPrivateApi", "DiscouragedPrivateApi")
+    // HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/") is installed in PixelPodsApp.onCreate().
+    @SuppressLint("MissingPermission", "DiscouragedPrivateApi", "SoonBlockedPrivateApi")
     fun openClassicL2cap(
         context: Context,
         device: BluetoothDevice,

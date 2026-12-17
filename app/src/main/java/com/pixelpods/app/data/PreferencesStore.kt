@@ -1,6 +1,7 @@
 package com.pixelpods.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.PodsPreferences
 
@@ -26,16 +27,16 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
     )
 
     override fun save(prefs: PodsPreferences) {
-        this.prefs.edit()
-            .putString(KEY_ADDRESS, prefs.associatedAddress)
-            .putString(KEY_NAME, prefs.associatedName)
-            .putBoolean(KEY_ONE_BUD_ANC, prefs.oneBudAncEnabled)
-            .putBoolean(KEY_AUTO_PAUSE, prefs.autoPauseEnabled)
-            .putInt(KEY_AUTO_RESUME_GRACE, prefs.autoResumeGrace.seconds)
-            .putBoolean(KEY_AUTO_CONNECT_LID, prefs.autoConnectOnLidOpen)
-            .putBoolean(KEY_LOW_BATTERY_ALERTS, prefs.lowBatteryAlertsEnabled)
-            .putBoolean(KEY_CASE_OPEN_POPUP, prefs.caseOpenPopupEnabled)
-            .apply()
+        this.prefs.edit {
+            putString(KEY_ADDRESS, prefs.associatedAddress)
+            putString(KEY_NAME, prefs.associatedName)
+            putBoolean(KEY_ONE_BUD_ANC, prefs.oneBudAncEnabled)
+            putBoolean(KEY_AUTO_PAUSE, prefs.autoPauseEnabled)
+            putInt(KEY_AUTO_RESUME_GRACE, prefs.autoResumeGrace.seconds)
+            putBoolean(KEY_AUTO_CONNECT_LID, prefs.autoConnectOnLidOpen)
+            putBoolean(KEY_LOW_BATTERY_ALERTS, prefs.lowBatteryAlertsEnabled)
+            putBoolean(KEY_CASE_OPEN_POPUP, prefs.caseOpenPopupEnabled)
+        }
     }
 
     private companion object {
