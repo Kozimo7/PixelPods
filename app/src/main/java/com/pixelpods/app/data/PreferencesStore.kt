@@ -4,10 +4,13 @@ import android.content.Context
 import androidx.core.content.edit
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.PodsPreferences
+import com.pixelpods.app.protocol.ProximityCrypto
 
 interface PreferencesStore {
     fun load(): PodsPreferences
     fun save(prefs: PodsPreferences)
+    fun loadProximityKeys(): Pair<ByteArray?, ByteArray?> = null to null
+    fun saveProximityKeys(irk: ByteArray?, encKey: ByteArray?) = Unit
 }
 
 class SharedPrefsStore(context: Context) : PreferencesStore {
@@ -39,6 +42,31 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
         }
     }
 
+    override fun loadProximityKeys(): Pair<ByteArray?, ByteArray?> {
+        val irk = prefs.getString(KEY_PROXIMITY_IRK, null)
+            ?.let(ProximityCrypto::hexToBytes)
+            ?.takeIf { it.size == ProximityCrypto.KEY_LENGTH_BYTES }
+        val encKey = prefs.getString(KEY_PROXIMITY_ENC, null)
+            ?.let(ProximityCrypto::hexToBytes)
+            ?.takeIf { it.size == ProximityCrypto.KEY_LENGTH_BYTES }
+        return irk to encKey
+    }
+
+    override fun saveProximityKeys(irk: ByteArray?, encKey: ByteArray?) {
+        prefs.edit {
+            if (irk != null && irk.size == ProximityCrypto.KEY_LENGTH_BYTES) {
+                putString(KEY_PROXIMITY_IRK, ProximityCrypto.bytesToHex(irk))
+            } else {
+                remove(KEY_PROXIMITY_IRK)
+            }
+            if (encKey != null && encKey.size == ProximityCrypto.KEY_LENGTH_BYTES) {
+                putString(KEY_PROXIMITY_ENC, ProximityCrypto.bytesToHex(encKey))
+            } else {
+                remove(KEY_PROXIMITY_ENC)
+            }
+        }
+    }
+
     private companion object {
         const val PREFS_NAME = "pixelpods_prefs"
         const val KEY_ADDRESS = "associated_address"
@@ -49,5 +77,7 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
         const val KEY_AUTO_CONNECT_LID = "auto_connect_lid"
         const val KEY_LOW_BATTERY_ALERTS = "low_battery_alerts"
         const val KEY_CASE_OPEN_POPUP = "case_open_popup"
+        const val KEY_PROXIMITY_IRK = "proximity_irk_hex"
+        const val KEY_PROXIMITY_ENC = "proximity_enc_hex"
     }
 }

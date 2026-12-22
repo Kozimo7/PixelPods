@@ -16,10 +16,12 @@ class PixelPodsCompanionService : CompanionDeviceService() {
     @RequiresApi(36)
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
         val cdm = getSystemService(CompanionDeviceManager::class.java)
-        val address = cdm?.myAssociations
-            ?.firstOrNull { it.id == event.associationId }
-            ?.deviceMacAddress
-            ?.toString()
+        val address = runCatching {
+            cdm?.myAssociations
+                ?.firstOrNull { it.id == event.associationId }
+                ?.deviceMacAddress
+                ?.toString()
+        }.getOrNull()
         val appeared = event.event == DevicePresenceEvent.EVENT_BLE_APPEARED ||
             event.event == DevicePresenceEvent.EVENT_BT_CONNECTED
         val disappeared = event.event == DevicePresenceEvent.EVENT_BLE_DISAPPEARED ||

@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -23,6 +24,8 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicLong
+
+internal val L2CAP_RETRY_DELAYS_MS: LongArray = longArrayOf(450L, 900L)
 
 internal suspend fun readL2capFrames(
     input: InputStream,
@@ -44,9 +47,32 @@ internal suspend fun readL2capFrames(
     }
 }
 
+internal suspend fun <T> openL2capWithRetry(
+    retryDelaysMs: LongArray = L2CAP_RETRY_DELAYS_MS,
+    shouldContinue: () -> Boolean,
+    isSuccess: (T) -> Boolean,
+    onRetryScheduled: suspend (attemptNumber: Int, delayMs: Long, lastResult: T) -> Unit = { _, _, _ -> },
+    delayFn: suspend (Long) -> Unit = { delay(it) },
+    attemptOpen: suspend () -> T,
+): T {
+    var result = attemptOpen()
+    if (isSuccess(result)) return result
+
+    for (index in retryDelaysMs.indices) {
+        if (!shouldContinue()) return result
+        val delayMs = retryDelaysMs[index]
+        onRetryScheduled(index + 1, delayMs, result)
+        delayFn(delayMs)
+        if (!shouldContinue()) return result
+        result = attemptOpen()
+        if (isSuccess(result)) return result
+    }
+    return result
+}
+
 /**
  * Android Classic L2CAP (PSM 0x1001) transport adapter with generation-scoped socket lifecycle,
- * serialized writes, and Android 17-safe InputStream read loop (-1 EOF exit).
+ * bounded cancellable open retry, serialized writes, and Android 17-safe InputStream read loop (-1 EOF exit).
  */
 class AndroidL2capAapTransport(
     private val context: Context,
@@ -96,15 +122,36 @@ class AndroidL2capAapTransport(
                 AapTransportEvent.Log(LogDirection.SYS, "Opening Classic L2CAP PSM 0x1001 to $masked"),
             )
 
-            val result = L2capSocketOpener.openClassicL2cap(
-                context = context,
-                device = device,
-                isCancelled = { !isActive || attemptSeq.get() != myAttempt },
+            val shouldContinueAttempt = {
+                isActive &&
+                    attemptSeq.get() == myAttempt &&
+                    userCancelledAttempt != myAttempt &&
+                    BluetoothPermissions.hasConnect(context)
+            }
+
+            val result = openL2capWithRetry(
+                shouldContinue = shouldContinueAttempt,
+                isSuccess = { it is L2capOpenResult.Success },
+                onRetryScheduled = { attemptNumber, delayMs, _ ->
+                    _events.emit(
+                        AapTransportEvent.Log(
+                            LogDirection.SYS,
+                            "L2CAP open attempt $attemptNumber failed; retrying in ${delayMs}ms",
+                        ),
+                    )
+                },
+                attemptOpen = {
+                    L2capSocketOpener.openClassicL2cap(
+                        context = context,
+                        device = device,
+                        isCancelled = { !shouldContinueAttempt() },
+                    )
+                },
             )
 
             when (result) {
                 is L2capOpenResult.Failure -> {
-                    if (attemptSeq.get() == myAttempt && userCancelledAttempt != myAttempt) {
+                    if (isActive && attemptSeq.get() == myAttempt && userCancelledAttempt != myAttempt) {
                         _events.emit(AapTransportEvent.Log(LogDirection.ERR, "L2CAP open failed: ${result.reason}"))
                         _events.emit(AapTransportEvent.Disconnected(result.reason))
                     }
@@ -112,7 +159,7 @@ class AndroidL2capAapTransport(
 
                 is L2capOpenResult.Success -> {
                     val openedSocket = result.socket
-                    if (!isActive || attemptSeq.get() != myAttempt) {
+                    if (!isActive || attemptSeq.get() != myAttempt || userCancelledAttempt == myAttempt) {
                         runCatching { openedSocket.close() }
                         return@launch
                     }
