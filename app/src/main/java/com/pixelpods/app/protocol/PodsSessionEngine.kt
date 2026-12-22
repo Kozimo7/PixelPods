@@ -41,6 +41,16 @@ data class SessionTransition(
 object PodsSessionEngine {
     const val MIN_BLE_RSSI_DBM = -72
 
+    private data class ResolvedPlacements(
+        val leftPlacement: EarPlacement,
+        val rightPlacement: EarPlacement,
+        val effectivePrimaryLeft: Boolean,
+        val inferredIsPrimaryLeft: Boolean,
+        val leftBattery: BatteryReading,
+        val rightBattery: BatteryReading,
+        val hasLrMismatchHint: Boolean,
+    )
+
     fun reduce(
         current: PodsTelemetry,
         prefs: PodsPreferences,
@@ -74,6 +84,10 @@ object PodsSessionEngine {
                 caseBattery = clearIfAap(current.caseBattery),
                 leftPlacement = EarPlacement.UNKNOWN,
                 rightPlacement = EarPlacement.UNKNOWN,
+                hasAuthoritativePrimaryPod = false,
+                rawPrimaryPlacement = null,
+                rawSecondaryPlacement = null,
+                hasLrMismatchHint = false,
                 lidState = if (current.status == ConnectionStatus.BLE_NEARBY) {
                     current.lidState
                 } else {
@@ -88,6 +102,7 @@ object PodsSessionEngine {
 
         is SessionInput.BleSnapshot -> reduceBleSnapshot(
             current = current,
+            prefs = prefs,
             snapshot = input.snapshot,
             rssi = input.rssi,
             isOwnerVerified = input.isOwnerVerified,
@@ -102,8 +117,52 @@ object PodsSessionEngine {
         is SessionInput.InboundAapEvent -> reduceAapEvent(current, prefs, input.event)
     }
 
+    /**
+     * Immediately rebinds live Left/Right battery & placement telemetry when the user toggles
+     * [PodsPreferences.swapLeftRightTelemetry] without waiting for the next AAP frame.
+     */
+    fun rebindLeftRightTelemetry(
+        current: PodsTelemetry,
+        wasSwapped: Boolean,
+        nowSwapped: Boolean,
+    ): PodsTelemetry {
+        if (wasSwapped == nowSwapped) return current
+        val swappedLeftBattery = current.rightBattery
+        val swappedRightBattery = current.leftBattery
+        val rawPrimary = current.rawPrimaryPlacement
+        val rawSecondary = current.rawSecondaryPlacement
+        if (rawPrimary != null && rawSecondary != null) {
+            val resolved = resolvePlacements(
+                rawPrimary = rawPrimary,
+                rawSecondary = rawSecondary,
+                isPrimaryLeft = current.isPrimaryLeft,
+                leftBattery = swappedLeftBattery,
+                rightBattery = swappedRightBattery,
+                lidState = current.lidState,
+                hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                swapLr = nowSwapped,
+            )
+            return current.copy(
+                isPrimaryLeft = resolved.inferredIsPrimaryLeft,
+                leftBattery = resolved.leftBattery,
+                rightBattery = resolved.rightBattery,
+                leftPlacement = resolved.leftPlacement,
+                rightPlacement = resolved.rightPlacement,
+                hasLrMismatchHint = resolved.hasLrMismatchHint,
+            )
+        }
+        return current.copy(
+            leftBattery = swappedLeftBattery,
+            rightBattery = swappedRightBattery,
+            leftPlacement = current.rightPlacement,
+            rightPlacement = current.leftPlacement,
+            hasLrMismatchHint = false,
+        )
+    }
+
     private fun reduceBleSnapshot(
         current: PodsTelemetry,
+        prefs: PodsPreferences,
         snapshot: BleContinuitySnapshot,
         rssi: Int,
         isOwnerVerified: Boolean,
@@ -114,7 +173,7 @@ object PodsSessionEngine {
         }
 
         // While AAP is connected, keep live AAP bud telemetry & ear placement authoritative,
-        // while merging trusted BLE lid state, model discovery, and case battery updates.
+        // while merging trusted BLE lid state, model discovery, pre-0x08 orientation, and case battery updates.
         if (current.isAapConnected) {
             val modelConfirmedByMetadata = HeadphoneModel.fromMetadataStrings(current.metadataStrings) != null
             val modelUnconfirmed = current.detectedBleModelHex == null && !modelConfirmedByMetadata
@@ -137,7 +196,55 @@ object PodsSessionEngine {
                 current.model
             }
 
-            val nextLidState = mergeConnectedLidState(current.lidState, snapshot)
+            val bleOrientedPrimaryLeft = if (current.hasAuthoritativePrimaryPod) {
+                current.isPrimaryLeft
+            } else {
+                !snapshot.isFlipped
+            }
+
+            val rawPrimary = current.rawPrimaryPlacement
+            val rawSecondary = current.rawSecondaryPlacement
+            val preResolved = if (rawPrimary != null && rawSecondary != null) {
+                resolvePlacements(
+                    rawPrimary = rawPrimary,
+                    rawSecondary = rawSecondary,
+                    isPrimaryLeft = bleOrientedPrimaryLeft,
+                    leftBattery = current.leftBattery,
+                    rightBattery = current.rightBattery,
+                    lidState = current.lidState,
+                    hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                    swapLr = prefs.swapLeftRightTelemetry,
+                )
+            } else {
+                null
+            }
+
+            val nextLidState = mergeConnectedLidState(
+                current = current.lidState,
+                snapshot = snapshot,
+                leftPlacement = preResolved?.leftPlacement ?: current.leftPlacement,
+                rightPlacement = preResolved?.rightPlacement ?: current.rightPlacement,
+            )
+
+            val finalResolved = if (rawPrimary != null && rawSecondary != null) {
+                if (nextLidState == current.lidState && preResolved != null) {
+                    preResolved
+                } else {
+                    resolvePlacements(
+                        rawPrimary = rawPrimary,
+                        rawSecondary = rawSecondary,
+                        isPrimaryLeft = bleOrientedPrimaryLeft,
+                        leftBattery = current.leftBattery,
+                        rightBattery = current.rightBattery,
+                        lidState = nextLidState,
+                        hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                        swapLr = prefs.swapLeftRightTelemetry,
+                    )
+                }
+            } else {
+                null
+            }
+
             val nextCaseBattery = if (
                 snapshot.caseBattery.level != null && (
                     current.caseBattery.level == null ||
@@ -157,6 +264,12 @@ object PodsSessionEngine {
                     detectedBleModelHex = snapshot.modelIdHex,
                     bleRawStatusBytesHex = snapshot.rawStatusBytesHex,
                     isOwnerBleVerified = isOwnerVerified || current.isOwnerBleVerified,
+                    isPrimaryLeft = finalResolved?.inferredIsPrimaryLeft ?: bleOrientedPrimaryLeft,
+                    leftPlacement = finalResolved?.leftPlacement ?: current.leftPlacement,
+                    rightPlacement = finalResolved?.rightPlacement ?: current.rightPlacement,
+                    leftBattery = finalResolved?.leftBattery ?: current.leftBattery,
+                    rightBattery = finalResolved?.rightBattery ?: current.rightBattery,
+                    hasLrMismatchHint = finalResolved?.hasLrMismatchHint ?: current.hasLrMismatchHint,
                     lidState = nextLidState,
                     caseBattery = nextCaseBattery,
                 ),
@@ -182,6 +295,11 @@ object PodsSessionEngine {
             snapshot.lidState
         }
 
+        val leftBattery = if (prefs.swapLeftRightTelemetry) snapshot.rightBattery else snapshot.leftBattery
+        val rightBattery = if (prefs.swapLeftRightTelemetry) snapshot.leftBattery else snapshot.rightBattery
+        val leftPlacement = if (prefs.swapLeftRightTelemetry) snapshot.rightPlacement else snapshot.leftPlacement
+        val rightPlacement = if (prefs.swapLeftRightTelemetry) snapshot.leftPlacement else snapshot.rightPlacement
+
         return SessionTransition(
             current.copy(
                 model = snapshot.model,
@@ -191,11 +309,11 @@ object PodsSessionEngine {
                 status = nextStatus,
                 isPrimaryLeft = !snapshot.isFlipped,
                 lidState = nextLidState,
-                leftBattery = snapshot.leftBattery,
-                rightBattery = snapshot.rightBattery,
+                leftBattery = leftBattery,
+                rightBattery = rightBattery,
                 caseBattery = nextCaseBattery,
-                leftPlacement = snapshot.leftPlacement,
-                rightPlacement = snapshot.rightPlacement,
+                leftPlacement = leftPlacement,
+                rightPlacement = rightPlacement,
             ),
         )
     }
@@ -203,8 +321,15 @@ object PodsSessionEngine {
     private fun mergeConnectedLidState(
         current: CaseLidState,
         snapshot: BleContinuitySnapshot,
+        leftPlacement: EarPlacement,
+        rightPlacement: EarPlacement,
     ): CaseLidState {
         if (snapshot.lidState == CaseLidState.UNKNOWN) return current
+        val anyBudInCaseOrDisconnected =
+            isInCaseOrDisconnected(leftPlacement) || isInCaseOrDisconnected(rightPlacement)
+        if (snapshot.lidState == CaseLidState.NOT_IN_CASE && anyBudInCaseOrDisconnected) {
+            return current
+        }
         if (current == CaseLidState.NOT_IN_CASE &&
             snapshot.lidState != CaseLidState.OPEN &&
             !snapshot.hasCaseContext
@@ -216,8 +341,8 @@ object PodsSessionEngine {
 
     private fun reduceBleLidTimedOut(current: PodsTelemetry): SessionTransition {
         if (current.lidState != CaseLidState.OPEN) return SessionTransition(current)
-        val anyInCase = current.leftPlacement == EarPlacement.IN_CASE ||
-            current.rightPlacement == EarPlacement.IN_CASE
+        val anyInCase = isInCaseOrDisconnected(current.leftPlacement) ||
+            isInCaseOrDisconnected(current.rightPlacement)
         val bothOutOfCase = isOutOfCase(current.leftPlacement) && isOutOfCase(current.rightPlacement)
         val nextLidState = when {
             anyInCase -> CaseLidState.CLOSED
@@ -255,34 +380,178 @@ object PodsSessionEngine {
             SessionTransition(telemetry = current, effects = effects)
         }
 
-        is AapEvent.BatteryUpdate -> SessionTransition(
-            current.copy(
-                leftBattery = mergeAapBudBattery(current.leftBattery, event.left),
-                rightBattery = mergeAapBudBattery(current.rightBattery, event.right),
-                caseBattery = mergeAapCaseBattery(current.caseBattery, event.case),
-            ),
-        )
+        is AapEvent.BatteryUpdate -> {
+            val incomingLeft = if (prefs.swapLeftRightTelemetry) event.right else event.left
+            val incomingRight = if (prefs.swapLeftRightTelemetry) event.left else event.right
+            val mergedLeft = mergeAapBudBattery(current.leftBattery, incomingLeft)
+            val mergedRight = mergeAapBudBattery(current.rightBattery, incomingRight)
+            val mergedCase = mergeAapCaseBattery(current.caseBattery, event.case)
 
-        is AapEvent.PrimaryPodUpdate -> SessionTransition(
-            current.copy(isPrimaryLeft = event.isLeftPrimary),
-        )
-
-        is AapEvent.EarDetectionUpdate -> {
-            val left = if (current.isPrimaryLeft) event.primary else event.secondary
-            val right = if (current.isPrimaryLeft) event.secondary else event.primary
-            val bothOutOfCase = isOutOfCase(left) && isOutOfCase(right)
+            val anyBudInCaseOrDisconnected =
+                isInCaseOrDisconnected(current.leftPlacement) ||
+                    isInCaseOrDisconnected(current.rightPlacement) ||
+                    isInCaseOrDisconnected(current.rawPrimaryPlacement) ||
+                    isInCaseOrDisconnected(current.rawSecondaryPlacement)
             val nextLidState = if (
-                bothOutOfCase &&
-                (current.lidState == CaseLidState.CLOSED || current.lidState == CaseLidState.UNKNOWN)
+                event.case != null &&
+                event.case.level == null &&
+                current.lidState == CaseLidState.OPEN &&
+                anyBudInCaseOrDisconnected
             ) {
-                CaseLidState.NOT_IN_CASE
+                CaseLidState.CLOSED
             } else {
                 current.lidState
             }
+
+            val rawPrimary = current.rawPrimaryPlacement
+            val rawSecondary = current.rawSecondaryPlacement
+            if (rawPrimary != null && rawSecondary != null) {
+                val resolved = resolvePlacements(
+                    rawPrimary = rawPrimary,
+                    rawSecondary = rawSecondary,
+                    isPrimaryLeft = current.isPrimaryLeft,
+                    leftBattery = mergedLeft,
+                    rightBattery = mergedRight,
+                    lidState = nextLidState,
+                    hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                    swapLr = prefs.swapLeftRightTelemetry,
+                )
+                SessionTransition(
+                    current.copy(
+                        isPrimaryLeft = resolved.inferredIsPrimaryLeft,
+                        leftBattery = resolved.leftBattery,
+                        rightBattery = resolved.rightBattery,
+                        caseBattery = mergedCase,
+                        leftPlacement = resolved.leftPlacement,
+                        rightPlacement = resolved.rightPlacement,
+                        hasLrMismatchHint = resolved.hasLrMismatchHint,
+                        lidState = nextLidState,
+                    ),
+                )
+            } else {
+                SessionTransition(
+                    current.copy(
+                        leftBattery = mergedLeft,
+                        rightBattery = mergedRight,
+                        caseBattery = mergedCase,
+                        lidState = nextLidState,
+                    ),
+                )
+            }
+        }
+
+        is AapEvent.PrimaryPodUpdate -> {
+            val rawPrimary = current.rawPrimaryPlacement
+            val rawSecondary = current.rawSecondaryPlacement
+            if (rawPrimary != null && rawSecondary != null) {
+                val resolved = resolvePlacements(
+                    rawPrimary = rawPrimary,
+                    rawSecondary = rawSecondary,
+                    isPrimaryLeft = event.isLeftPrimary,
+                    leftBattery = current.leftBattery,
+                    rightBattery = current.rightBattery,
+                    lidState = current.lidState,
+                    hasAuthoritativePrimary = true,
+                    swapLr = prefs.swapLeftRightTelemetry,
+                )
+                val bothOutOfCase = isOutOfCase(resolved.leftPlacement) && isOutOfCase(resolved.rightPlacement)
+                val nextLidState = if (
+                    bothOutOfCase &&
+                    (current.lidState == CaseLidState.CLOSED || current.lidState == CaseLidState.UNKNOWN)
+                ) {
+                    CaseLidState.NOT_IN_CASE
+                } else {
+                    current.lidState
+                }
+                SessionTransition(
+                    current.copy(
+                        isPrimaryLeft = event.isLeftPrimary,
+                        hasAuthoritativePrimaryPod = true,
+                        leftPlacement = resolved.leftPlacement,
+                        rightPlacement = resolved.rightPlacement,
+                        leftBattery = resolved.leftBattery,
+                        rightBattery = resolved.rightBattery,
+                        hasLrMismatchHint = resolved.hasLrMismatchHint,
+                        lidState = nextLidState,
+                    ),
+                )
+            } else {
+                SessionTransition(
+                    current.copy(
+                        isPrimaryLeft = event.isLeftPrimary,
+                        hasAuthoritativePrimaryPod = true,
+                    ),
+                )
+            }
+        }
+
+        is AapEvent.EarDetectionUpdate -> {
+            val preResolved = resolvePlacements(
+                rawPrimary = event.primary,
+                rawSecondary = event.secondary,
+                isPrimaryLeft = current.isPrimaryLeft,
+                leftBattery = current.leftBattery,
+                rightBattery = current.rightBattery,
+                lidState = current.lidState,
+                hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                swapLr = prefs.swapLeftRightTelemetry,
+            )
+
+            val effPrimaryLeft = preResolved.effectivePrimaryLeft
+            val rawMappedLeft = if (effPrimaryLeft) event.primary else event.secondary
+            val rawMappedRight = if (effPrimaryLeft) event.secondary else event.primary
+            val prevRawLeft = if (current.rawPrimaryPlacement != null && current.rawSecondaryPlacement != null) {
+                if (effPrimaryLeft) current.rawPrimaryPlacement else current.rawSecondaryPlacement
+            } else {
+                null
+            }
+            val prevRawRight = if (current.rawPrimaryPlacement != null && current.rawSecondaryPlacement != null) {
+                if (effPrimaryLeft) current.rawSecondaryPlacement else current.rawPrimaryPlacement
+            } else {
+                null
+            }
+            val prevLeftWasInCase = current.leftPlacement == EarPlacement.IN_CASE &&
+                prevRawLeft != EarPlacement.DISCONNECTED
+            val prevRightWasInCase = current.rightPlacement == EarPlacement.IN_CASE &&
+                prevRawRight != EarPlacement.DISCONNECTED
+            val inCaseToDisconnected =
+                (prevLeftWasInCase && rawMappedLeft == EarPlacement.DISCONNECTED) ||
+                    (prevRightWasInCase && rawMappedRight == EarPlacement.DISCONNECTED)
+
+            val bothOutOfCase = isOutOfCase(preResolved.leftPlacement) && isOutOfCase(preResolved.rightPlacement)
+            val nextLidState = when {
+                inCaseToDisconnected && current.lidState == CaseLidState.OPEN -> CaseLidState.CLOSED
+                bothOutOfCase &&
+                    (current.lidState == CaseLidState.CLOSED || current.lidState == CaseLidState.UNKNOWN) ->
+                    CaseLidState.NOT_IN_CASE
+                else -> current.lidState
+            }
+
+            val resolved = if (nextLidState == current.lidState) {
+                preResolved
+            } else {
+                resolvePlacements(
+                    rawPrimary = event.primary,
+                    rawSecondary = event.secondary,
+                    isPrimaryLeft = current.isPrimaryLeft,
+                    leftBattery = current.leftBattery,
+                    rightBattery = current.rightBattery,
+                    lidState = nextLidState,
+                    hasAuthoritativePrimary = current.hasAuthoritativePrimaryPod,
+                    swapLr = prefs.swapLeftRightTelemetry,
+                )
+            }
+
             SessionTransition(
                 current.copy(
-                    leftPlacement = left,
-                    rightPlacement = right,
+                    isPrimaryLeft = resolved.inferredIsPrimaryLeft,
+                    rawPrimaryPlacement = event.primary,
+                    rawSecondaryPlacement = event.secondary,
+                    leftPlacement = resolved.leftPlacement,
+                    rightPlacement = resolved.rightPlacement,
+                    leftBattery = resolved.leftBattery,
+                    rightBattery = resolved.rightBattery,
+                    hasLrMismatchHint = resolved.hasLrMismatchHint,
                     lidState = nextLidState,
                 ),
             )
@@ -365,7 +634,110 @@ object PodsSessionEngine {
             ),
         )
 
+        is AapEvent.CustomEqUpdate -> SessionTransition(
+            current.copy(
+                hardwareEqEnabled = event.enabled,
+                hardwareEqLow = event.low.coerceIn(0, 100),
+                hardwareEqMid = event.mid.coerceIn(0, 100),
+                hardwareEqHigh = event.high.coerceIn(0, 100),
+            ),
+        )
+
         is AapEvent.RawUnknown -> SessionTransition(current)
+    }
+
+    private fun resolvePlacements(
+        rawPrimary: EarPlacement,
+        rawSecondary: EarPlacement,
+        isPrimaryLeft: Boolean,
+        leftBattery: BatteryReading,
+        rightBattery: BatteryReading,
+        lidState: CaseLidState,
+        hasAuthoritativePrimary: Boolean,
+        swapLr: Boolean,
+    ): ResolvedPlacements {
+        var effectivePrimaryLeft = if (swapLr) !isPrimaryLeft else isPrimaryLeft
+
+        if (!hasAuthoritativePrimary) {
+            val tentativeLeft = if (effectivePrimaryLeft) rawPrimary else rawSecondary
+            val tentativeRight = if (effectivePrimaryLeft) rawSecondary else rawPrimary
+            val leftInEarRightCase = tentativeLeft == EarPlacement.IN_EAR &&
+                isInCaseOrDisconnected(tentativeRight) &&
+                leftBattery.isCharging &&
+                !rightBattery.isCharging
+            val rightInEarLeftCase = tentativeRight == EarPlacement.IN_EAR &&
+                isInCaseOrDisconnected(tentativeLeft) &&
+                rightBattery.isCharging &&
+                !leftBattery.isCharging
+            if (leftInEarRightCase || rightInEarLeftCase) {
+                effectivePrimaryLeft = !effectivePrimaryLeft
+            }
+        }
+
+        val mappedLeft = if (effectivePrimaryLeft) rawPrimary else rawSecondary
+        val mappedRight = if (effectivePrimaryLeft) rawSecondary else rawPrimary
+
+        val refinedLeft = refineDisconnectedPlacement(mappedLeft, leftBattery, lidState)
+        val refinedRight = refineDisconnectedPlacement(mappedRight, rightBattery, lidState)
+
+        val cleanedLeftBattery = if (
+            refinedLeft == EarPlacement.IN_EAR &&
+            leftBattery.source != TelemetrySource.AAP_EXACT &&
+            leftBattery.isCharging
+        ) {
+            leftBattery.copy(isCharging = false)
+        } else {
+            leftBattery
+        }
+        val cleanedRightBattery = if (
+            refinedRight == EarPlacement.IN_EAR &&
+            rightBattery.source != TelemetrySource.AAP_EXACT &&
+            rightBattery.isCharging
+        ) {
+            rightBattery.copy(isCharging = false)
+        } else {
+            rightBattery
+        }
+
+        val hasLrMismatchHint = hasAuthoritativePrimary && (
+            (refinedLeft == EarPlacement.IN_EAR &&
+                cleanedLeftBattery.source == TelemetrySource.AAP_EXACT &&
+                cleanedLeftBattery.isCharging) ||
+                (refinedRight == EarPlacement.IN_EAR &&
+                    cleanedRightBattery.source == TelemetrySource.AAP_EXACT &&
+                    cleanedRightBattery.isCharging)
+            )
+
+        val inferredIsPrimaryLeft = if (hasAuthoritativePrimary) {
+            isPrimaryLeft
+        } else if (swapLr) {
+            !effectivePrimaryLeft
+        } else {
+            effectivePrimaryLeft
+        }
+
+        return ResolvedPlacements(
+            leftPlacement = refinedLeft,
+            rightPlacement = refinedRight,
+            effectivePrimaryLeft = effectivePrimaryLeft,
+            inferredIsPrimaryLeft = inferredIsPrimaryLeft,
+            leftBattery = cleanedLeftBattery,
+            rightBattery = cleanedRightBattery,
+            hasLrMismatchHint = hasLrMismatchHint,
+        )
+    }
+
+    private fun refineDisconnectedPlacement(
+        raw: EarPlacement,
+        battery: BatteryReading,
+        lidState: CaseLidState,
+    ): EarPlacement = if (
+        raw == EarPlacement.DISCONNECTED &&
+        (battery.isCharging || lidState == CaseLidState.OPEN || lidState == CaseLidState.CLOSED)
+    ) {
+        EarPlacement.IN_CASE
+    } else {
+        raw
     }
 
     private fun mergeAapBudBattery(
@@ -374,6 +746,7 @@ object PodsSessionEngine {
     ): BatteryReading = when {
         incoming == null -> current
         incoming.level != null -> incoming
+        current.source != TelemetrySource.AAP_EXACT && current.isCharging -> current.copy(isCharging = false)
         else -> current
     }
 
@@ -389,6 +762,9 @@ object PodsSessionEngine {
 
     private fun isOutOfCase(placement: EarPlacement): Boolean =
         placement == EarPlacement.IN_EAR || placement == EarPlacement.OUT_OF_EAR
+
+    private fun isInCaseOrDisconnected(placement: EarPlacement?): Boolean =
+        placement == EarPlacement.IN_CASE || placement == EarPlacement.DISCONNECTED
 
     private fun clearIfAap(reading: BatteryReading): BatteryReading =
         if (reading.source == TelemetrySource.AAP_EXACT) BatteryReading() else reading

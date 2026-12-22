@@ -460,4 +460,445 @@ class PodsSessionEngineTest {
         assertEquals(70, updated.toneVolume)
         assertFalse(updated.caseSoundsEnabled)
     }
+
+    @Test
+    fun screenshot4LeftInCaseChargingRightInEarResolvesBeforeAndAfter0x08() {
+        val prefs = PodsPreferences()
+        val connected = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true, // default before 0x08 arrives
+            hasAuthoritativePrimaryPod = false,
+            lidState = CaseLidState.CLOSED,
+        )
+
+        // Order A: BatteryUpdate arrives first (Left=97% charging, Right=100% not charging),
+        // then EarDetectionUpdate(primary=IN_EAR, secondary=IN_CASE) arrives before 0x08.
+        val withBattery = PodsSessionEngine.reduce(
+            current = connected,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(97, isCharging = true, TelemetrySource.AAP_EXACT),
+                    right = BatteryReading(100, isCharging = false, TelemetrySource.AAP_EXACT),
+                    case = BatteryReading(80, isCharging = false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        val afterEar = PodsSessionEngine.reduce(
+            current = withBattery,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.IN_EAR,
+                    secondary = EarPlacement.IN_CASE,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_CASE, afterEar.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, afterEar.rightPlacement)
+        assertFalse(afterEar.isPrimaryLeft)
+        assertFalse(afterEar.hasLrMismatchHint)
+
+        // Order B: EarDetectionUpdate arrives first, then BatteryUpdate arrives before 0x08.
+        val earFirst = PodsSessionEngine.reduce(
+            current = connected,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.IN_EAR,
+                    secondary = EarPlacement.DISCONNECTED,
+                ),
+            ),
+        ).telemetry
+        val batterySecond = PodsSessionEngine.reduce(
+            current = earFirst,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(97, isCharging = true, TelemetrySource.AAP_EXACT),
+                    right = BatteryReading(100, isCharging = false, TelemetrySource.AAP_EXACT),
+                    case = null,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_CASE, batterySecond.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, batterySecond.rightPlacement)
+        assertFalse(batterySecond.hasLrMismatchHint)
+
+        // Authoritative 0x08 confirms Right is primary
+        val after0x08 = PodsSessionEngine.reduce(
+            current = batterySecond,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(AapEvent.PrimaryPodUpdate(isLeftPrimary = false)),
+        ).telemetry
+        assertTrue(after0x08.hasAuthoritativePrimaryPod)
+        assertFalse(after0x08.isPrimaryLeft)
+        assertEquals(EarPlacement.IN_CASE, after0x08.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, after0x08.rightPlacement)
+        assertFalse(after0x08.hasLrMismatchHint)
+    }
+
+    @Test
+    fun primaryPodUpdateImmediatelyReResolvesStoredRawPlacements() {
+        val base = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = false,
+            lidState = CaseLidState.UNKNOWN,
+        )
+        val afterEar = PodsSessionEngine.reduce(
+            current = base,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.IN_EAR,
+                    secondary = EarPlacement.OUT_OF_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_EAR, afterEar.leftPlacement)
+        assertEquals(EarPlacement.OUT_OF_EAR, afterEar.rightPlacement)
+
+        val afterPrimary = PodsSessionEngine.reduce(
+            current = afterEar,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(AapEvent.PrimaryPodUpdate(isLeftPrimary = false)),
+        ).telemetry
+        assertTrue(afterPrimary.hasAuthoritativePrimaryPod)
+        assertFalse(afterPrimary.isPrimaryLeft)
+        assertEquals(EarPlacement.OUT_OF_EAR, afterPrimary.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, afterPrimary.rightPlacement)
+    }
+
+    @Test
+    fun connectedBleOrientationFallbackAppliesBefore0x08AndDefersAfter0x08() {
+        val base = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = false,
+            lidState = CaseLidState.NOT_IN_CASE,
+        )
+        val withEar = PodsSessionEngine.reduce(
+            current = base,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.IN_EAR,
+                    secondary = EarPlacement.OUT_OF_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_EAR, withEar.leftPlacement)
+        assertEquals(EarPlacement.OUT_OF_EAR, withEar.rightPlacement)
+
+        // BLE snapshot reports isFlipped=true -> Right is primary before 0x08
+        val afterBle = PodsSessionEngine.reduce(
+            current = withEar,
+            prefs = PodsPreferences(),
+            input = SessionInput.BleSnapshot(
+                snapshot = sampleSnapshot(isFlipped = true, lidState = CaseLidState.NOT_IN_CASE),
+                rssi = -48,
+                isOwnerVerified = true,
+            ),
+        ).telemetry
+        assertFalse(afterBle.isPrimaryLeft)
+        assertEquals(EarPlacement.OUT_OF_EAR, afterBle.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, afterBle.rightPlacement)
+
+        // Once 0x08 arrives with Left primary, subsequent BLE isFlipped=true must NOT override
+        val authoritative = PodsSessionEngine.reduce(
+            current = afterBle,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(AapEvent.PrimaryPodUpdate(isLeftPrimary = true)),
+        ).telemetry
+        val afterSecondBle = PodsSessionEngine.reduce(
+            current = authoritative,
+            prefs = PodsPreferences(),
+            input = SessionInput.BleSnapshot(
+                snapshot = sampleSnapshot(isFlipped = true, lidState = CaseLidState.NOT_IN_CASE),
+                rssi = -48,
+                isOwnerVerified = true,
+            ),
+        ).telemetry
+        assertTrue(afterSecondBle.isPrimaryLeft)
+        assertEquals(EarPlacement.IN_EAR, afterSecondBle.leftPlacement)
+        assertEquals(EarPlacement.OUT_OF_EAR, afterSecondBle.rightPlacement)
+    }
+
+    @Test
+    fun sleepingDisconnectedBudRefinesToInCaseWhenChargingOrCaseLidKnown() {
+        // Charging bud reporting 0x03 DISCONNECTED refines to IN_CASE even if lidState is UNKNOWN
+        val chargingBase = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = true,
+            leftBattery = BatteryReading(92, isCharging = true, TelemetrySource.AAP_EXACT),
+            rightBattery = BatteryReading(88, isCharging = false, TelemetrySource.AAP_EXACT),
+            lidState = CaseLidState.UNKNOWN,
+        )
+        val refinedByCharge = PodsSessionEngine.reduce(
+            current = chargingBase,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.DISCONNECTED,
+                    secondary = EarPlacement.IN_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_CASE, refinedByCharge.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, refinedByCharge.rightPlacement)
+
+        // Non-charging bud with lidState=CLOSED refines to IN_CASE
+        val closedLidBase = chargingBase.copy(
+            leftBattery = BatteryReading(100, isCharging = false, TelemetrySource.AAP_EXACT),
+            lidState = CaseLidState.CLOSED,
+        )
+        val refinedByLid = PodsSessionEngine.reduce(
+            current = closedLidBase,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.DISCONNECTED,
+                    secondary = EarPlacement.IN_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_CASE, refinedByLid.leftPlacement)
+
+        // Non-charging bud with lidState=NOT_IN_CASE stays DISCONNECTED ("Offline")
+        val offlineBase = closedLidBase.copy(lidState = CaseLidState.NOT_IN_CASE)
+        val staysOffline = PodsSessionEngine.reduce(
+            current = offlineBase,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.DISCONNECTED,
+                    secondary = EarPlacement.IN_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.DISCONNECTED, staysOffline.leftPlacement)
+    }
+
+    @Test
+    fun staleBleChargingClearedAndLrMismatchHintOnlyOnAuthoritativeAapConflict() {
+        // Stale BLE charging flag is cleared when AAP confirms bud is IN_EAR
+        val staleBle = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = true,
+            leftBattery = BatteryReading(90, isCharging = true, TelemetrySource.BLE_COARSE),
+            rightBattery = BatteryReading(85, isCharging = false, TelemetrySource.BLE_COARSE),
+        )
+        val cleaned = PodsSessionEngine.reduce(
+            current = staleBle,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(EarPlacement.IN_EAR, EarPlacement.IN_CASE),
+            ),
+        ).telemetry
+        assertFalse(cleaned.leftBattery.isCharging)
+        assertFalse(cleaned.hasLrMismatchHint)
+
+        // Stale BLE charging also cleared when AAP BatteryUpdate sends level=null sentinel
+        val clearedByNullAap = PodsSessionEngine.reduce(
+            current = staleBle,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(null, isCharging = false, TelemetrySource.AAP_EXACT),
+                    right = null,
+                    case = null,
+                ),
+            ),
+        ).telemetry
+        assertEquals(90, clearedByNullAap.leftBattery.level)
+        assertFalse(clearedByNullAap.leftBattery.isCharging)
+
+        // Authoritative 0x08 + AAP_EXACT charging on IN_EAR side sets hasLrMismatchHint=true
+        val authoritativeConflict = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = true,
+            leftBattery = BatteryReading(90, isCharging = true, TelemetrySource.AAP_EXACT),
+            rightBattery = BatteryReading(85, isCharging = false, TelemetrySource.AAP_EXACT),
+        )
+        val mismatched = PodsSessionEngine.reduce(
+            current = authoritativeConflict,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(EarPlacement.IN_EAR, EarPlacement.IN_CASE),
+            ),
+        ).telemetry
+        assertTrue(mismatched.hasLrMismatchHint)
+    }
+
+    @Test
+    fun swapLeftRightTelemetrySwapsAapBleAndLiveRebind() {
+        val swapPrefs = PodsPreferences(swapLeftRightTelemetry = true)
+        val base = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = true,
+        )
+        val afterBattery = PodsSessionEngine.reduce(
+            current = base,
+            prefs = swapPrefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(80, isCharging = true, TelemetrySource.AAP_EXACT),
+                    right = BatteryReading(95, isCharging = false, TelemetrySource.AAP_EXACT),
+                    case = BatteryReading(70, isCharging = false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        assertEquals(95, afterBattery.leftBattery.level)
+        assertFalse(afterBattery.leftBattery.isCharging)
+        assertEquals(80, afterBattery.rightBattery.level)
+        assertTrue(afterBattery.rightBattery.isCharging)
+
+        val afterEar = PodsSessionEngine.reduce(
+            current = afterBattery,
+            prefs = swapPrefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(primary = EarPlacement.IN_CASE, secondary = EarPlacement.IN_EAR),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_EAR, afterEar.leftPlacement)
+        assertEquals(EarPlacement.IN_CASE, afterEar.rightPlacement)
+        assertFalse(afterEar.hasLrMismatchHint)
+
+        // Live rebind back to unswapped swaps both battery and placements cleanly
+        val unswapped = PodsSessionEngine.rebindLeftRightTelemetry(
+            current = afterEar,
+            wasSwapped = true,
+            nowSwapped = false,
+        )
+        assertEquals(80, unswapped.leftBattery.level)
+        assertEquals(95, unswapped.rightBattery.level)
+        assertEquals(EarPlacement.IN_CASE, unswapped.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, unswapped.rightPlacement)
+        assertFalse(unswapped.hasLrMismatchHint)
+
+        // Disconnected BLE also respects swapLeftRightTelemetry
+        val bleSwapped = PodsSessionEngine.reduce(
+            current = PodsTelemetry(),
+            prefs = swapPrefs,
+            input = SessionInput.BleSnapshot(
+                snapshot = sampleSnapshot(
+                    leftBattery = BatteryReading(70, false, TelemetrySource.BLE_COARSE),
+                    rightBattery = BatteryReading(90, true, TelemetrySource.BLE_COARSE),
+                    leftPlacement = EarPlacement.IN_EAR,
+                    rightPlacement = EarPlacement.IN_CASE,
+                ),
+                rssi = -50,
+                isOwnerVerified = true,
+            ),
+        ).telemetry
+        assertEquals(90, bleSwapped.leftBattery.level)
+        assertEquals(70, bleSwapped.rightBattery.level)
+        assertEquals(EarPlacement.IN_CASE, bleSwapped.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, bleSwapped.rightPlacement)
+    }
+
+    @Test
+    fun caseLidStabilityPreventsNotInCaseFlickerAndClosesOnCaseDropOrSleep() {
+        // Connected BLE NOT_IN_CASE ignored when AAP confirms one bud is IN_CASE
+        val openWithBudInCase = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            isPrimaryLeft = true,
+            hasAuthoritativePrimaryPod = true,
+            leftPlacement = EarPlacement.IN_CASE,
+            rightPlacement = EarPlacement.IN_EAR,
+            rawPrimaryPlacement = EarPlacement.IN_CASE,
+            rawSecondaryPlacement = EarPlacement.IN_EAR,
+            lidState = CaseLidState.OPEN,
+        )
+        val noFlicker = PodsSessionEngine.reduce(
+            current = openWithBudInCase,
+            prefs = PodsPreferences(),
+            input = SessionInput.BleSnapshot(
+                snapshot = sampleSnapshot(lidState = CaseLidState.NOT_IN_CASE),
+                rssi = -45,
+                isOwnerVerified = true,
+            ),
+        ).telemetry
+        assertEquals(CaseLidState.OPEN, noFlicker.lidState)
+
+        // AAP BatteryUpdate case=null sentinel while lid OPEN & bud in case -> CLOSED immediately
+        val closedByCaseDrop = PodsSessionEngine.reduce(
+            current = openWithBudInCase,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(95, true, TelemetrySource.AAP_EXACT),
+                    right = BatteryReading(100, false, TelemetrySource.AAP_EXACT),
+                    case = BatteryReading(null, false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        assertEquals(CaseLidState.CLOSED, closedByCaseDrop.lidState)
+
+        // AAP EarDetectionUpdate transitioning IN_CASE -> DISCONNECTED while lid OPEN -> CLOSED & refined IN_CASE
+        val closedByBudSleep = PodsSessionEngine.reduce(
+            current = openWithBudInCase,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.DISCONNECTED,
+                    secondary = EarPlacement.IN_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(CaseLidState.CLOSED, closedByBudSleep.lidState)
+        assertEquals(EarPlacement.IN_CASE, closedByBudSleep.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, closedByBudSleep.rightPlacement)
+
+        // Repeated DISCONNECTED while lid is reopened must NOT falsely close the lid
+        val reopened = closedByBudSleep.copy(lidState = CaseLidState.OPEN)
+        val staysOpen = PodsSessionEngine.reduce(
+            current = reopened,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.EarDetectionUpdate(
+                    primary = EarPlacement.DISCONNECTED,
+                    secondary = EarPlacement.IN_EAR,
+                ),
+            ),
+        ).telemetry
+        assertEquals(CaseLidState.OPEN, staysOpen.lidState)
+    }
+
+    @Test
+    fun disconnectResetsPrimaryTrackingAndCustomEqUpdatesTelemetry() {
+        val active = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            hasAuthoritativePrimaryPod = true,
+            rawPrimaryPlacement = EarPlacement.IN_EAR,
+            rawSecondaryPlacement = EarPlacement.IN_CASE,
+            hasLrMismatchHint = true,
+        )
+        val withEq = PodsSessionEngine.reduce(
+            current = active,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.CustomEqUpdate(enabled = true, low = 70, mid = 55, high = 40),
+            ),
+        ).telemetry
+        assertTrue(withEq.hardwareEqEnabled)
+        assertEquals(70, withEq.hardwareEqLow)
+        assertEquals(55, withEq.hardwareEqMid)
+        assertEquals(40, withEq.hardwareEqHigh)
+
+        val disconnected = PodsSessionEngine.reduce(
+            current = withEq,
+            prefs = PodsPreferences(),
+            input = SessionInput.TransportDisconnected(error = null),
+        ).telemetry
+        assertFalse(disconnected.hasAuthoritativePrimaryPod)
+        assertNull(disconnected.rawPrimaryPlacement)
+        assertNull(disconnected.rawSecondaryPlacement)
+        assertFalse(disconnected.hasLrMismatchHint)
+    }
 }

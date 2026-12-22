@@ -67,6 +67,13 @@ sealed interface AapEvent {
         }
     }
 
+    data class CustomEqUpdate(
+        val enabled: Boolean,
+        val low: Int,
+        val mid: Int,
+        val high: Int,
+    ) : AapEvent
+
     data class RawUnknown(val hex: String) : AapEvent
 
     fun summary(): String = when (this) {
@@ -125,6 +132,8 @@ sealed interface AapEvent {
             append(if (labels.isEmpty()) "none" else labels.joinToString("+"))
             append(')')
         }
+        is CustomEqUpdate ->
+            "Hardware EQ=${if (enabled) "On" else "Off"} ($low/$mid/$high)"
         is RawUnknown -> "Unknown frame"
     }
 }
@@ -146,6 +155,7 @@ object AapPackets {
     private const val OPCODE_CONTROL = 0x09
     private const val OPCODE_METADATA = 0x1D
     private const val OPCODE_PROXIMITY_KEYS = 0x31
+    const val OPCODE_CUSTOM_EQ = 0x63
 
     private const val PROXIMITY_KEY_TYPE_IRK = 0x01
     private const val PROXIMITY_KEY_TYPE_ENC = 0x04
@@ -258,6 +268,16 @@ object AapPackets {
     fun setAllowOff(enabled: Boolean): ByteArray =
         controlCommand(SUB_ALLOW_OFF, toggleByte(enabled))
 
+    fun setCustomEq(enabled: Boolean, low: Int, mid: Int, high: Int): ByteArray = byteArrayOf(
+        0x04, 0x00, 0x04, 0x00,
+        OPCODE_CUSTOM_EQ.toByte(), 0x00, 0x05, 0x00,
+        0x01,
+        if (enabled) 0x02 else 0x01,
+        low.coerceIn(0, 100).toByte(),
+        mid.coerceIn(0, 100).toByte(),
+        high.coerceIn(0, 100).toByte(),
+    )
+
     fun renameDevice(name: String): ByteArray? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
@@ -303,6 +323,7 @@ object AapPackets {
             OPCODE_CONTROL -> parseControlSetting(frame)
             OPCODE_METADATA -> parseMetadata(frame)
             OPCODE_PROXIMITY_KEYS -> parseProximityKeys(frame)
+            OPCODE_CUSTOM_EQ -> parseCustomEq(frame)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
@@ -386,9 +407,21 @@ object AapPackets {
     private fun parsePrimaryPod(frame: ByteArray): AapEvent {
         if (frame.size < 7) return AapEvent.RawUnknown(toHexString(frame))
         val raw = frame[6].toInt() and 0xFF
+        if (frame.size >= 10) {
+            val b1 = frame[7].toInt() and 0xFF
+            val b2 = frame[8].toInt() and 0xFF
+            if (b1 != 0x00 || (b2 != 0x00 && b2 != 0x01)) {
+                return AapEvent.RawUnknown(toHexString(frame))
+            }
+            return when (raw) {
+                0x01 -> AapEvent.PrimaryPodUpdate(isLeftPrimary = true)
+                0x02 -> AapEvent.PrimaryPodUpdate(isLeftPrimary = false)
+                else -> AapEvent.RawUnknown(toHexString(frame))
+            }
+        }
         return when (raw) {
-            0x00, COMPONENT_LEFT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = true)
-            0x01, COMPONENT_RIGHT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = false)
+            0x01, COMPONENT_LEFT -> AapEvent.PrimaryPodUpdate(isLeftPrimary = true)
+            0x02 -> AapEvent.PrimaryPodUpdate(isLeftPrimary = false)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
@@ -397,7 +430,28 @@ object AapPackets {
         0x00 -> EarPlacement.IN_EAR
         0x01 -> EarPlacement.OUT_OF_EAR
         0x02 -> EarPlacement.IN_CASE
+        0x03 -> EarPlacement.DISCONNECTED
         else -> EarPlacement.UNKNOWN
+    }
+
+    private fun parseCustomEq(frame: ByteArray): AapEvent {
+        if (frame.size < 13) return AapEvent.RawUnknown(toHexString(frame))
+        if ((frame[8].toInt() and 0xFF) != 0x01) return AapEvent.RawUnknown(toHexString(frame))
+        val state = frame[9].toInt() and 0xFF
+        val enabled = when (state) {
+            0x02 -> true
+            0x01 -> false
+            else -> return AapEvent.RawUnknown(toHexString(frame))
+        }
+        val low = (frame[10].toInt() and 0xFF).coerceIn(0, 100)
+        val mid = (frame[11].toInt() and 0xFF).coerceIn(0, 100)
+        val high = (frame[12].toInt() and 0xFF).coerceIn(0, 100)
+        return AapEvent.CustomEqUpdate(
+            enabled = enabled,
+            low = low,
+            mid = mid,
+            high = high,
+        )
     }
 
     private fun parseControlSetting(frame: ByteArray): AapEvent {

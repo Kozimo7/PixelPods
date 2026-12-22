@@ -16,6 +16,7 @@ enum class EarPlacement(val label: String) {
     IN_EAR("In ear"),
     OUT_OF_EAR("Out"),
     IN_CASE("In case"),
+    DISCONNECTED("Offline"),
     UNKNOWN("Unknown"),
 }
 
@@ -170,6 +171,10 @@ data class PodsTelemetry(
     val leftPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val rightPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val isPrimaryLeft: Boolean = true,
+    val hasAuthoritativePrimaryPod: Boolean = false,
+    val rawPrimaryPlacement: EarPlacement? = null,
+    val rawSecondaryPlacement: EarPlacement? = null,
+    val hasLrMismatchHint: Boolean = false,
     val lidState: CaseLidState = CaseLidState.UNKNOWN,
     val hasProximityKeys: Boolean = false,
     val isOwnerBleVerified: Boolean = false,
@@ -192,6 +197,10 @@ data class PodsTelemetry(
     val micMode: MicMode = MicMode.AUTOMATIC,
     val toneVolume: Int = 100,
     val caseSoundsEnabled: Boolean = true,
+    val hardwareEqEnabled: Boolean = false,
+    val hardwareEqLow: Int = 50,
+    val hardwareEqMid: Int = 50,
+    val hardwareEqHigh: Int = 50,
     val activeFindSoundTarget: FindBudsTarget? = null,
     val findSoundNotice: String? = null,
 ) {
@@ -222,6 +231,7 @@ data class PodsPreferences(
     val autoConnectOnLidOpen: Boolean = true,
     val lowBatteryAlertsEnabled: Boolean = true,
     val caseOpenPopupEnabled: Boolean = true,
+    val swapLeftRightTelemetry: Boolean = false,
 )
 
 data class PodsUiState(
@@ -230,6 +240,7 @@ data class PodsUiState(
     val bondedDevices: List<BondedDeviceSummary> = emptyList(),
     val telemetry: PodsTelemetry = PodsTelemetry(),
     val preferences: PodsPreferences = PodsPreferences(),
+    val eq: EqUiState = EqUiState(),
 ) {
     val displayDeviceName: String
         get() = preferences.associatedName?.takeIf { it.isNotBlank() } ?: telemetry.model.displayName
