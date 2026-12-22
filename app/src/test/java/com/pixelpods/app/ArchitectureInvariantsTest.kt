@@ -48,6 +48,9 @@ class ArchitectureInvariantsTest {
             "android.permission.READ_PHONE_STATE",
             "android.permission.CALL_PHONE",
             "android.permission.READ_CALL_LOG",
+            "android.permission.WAKE_LOCK",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
         )
         forbiddenPermissions.forEach { permission ->
             assertFalse("Manifest must not declare $permission", manifest.contains(permission))
@@ -79,6 +82,9 @@ class ArchitectureInvariantsTest {
             "lottie",
             "coil",
             "datastore",
+            "androidx.glance",
+            "androidx.work",
+            "androidx.navigation",
         )
         bannedDeps.forEach { dep ->
             assertFalse("Build config must not declare banned dependency '$dep'", buildText.contains(dep))

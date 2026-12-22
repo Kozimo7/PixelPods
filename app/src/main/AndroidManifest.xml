@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature
         android:name="android.hardware.bluetooth_le"
@@ -78,6 +79,14 @@
         </service>
 
         <receiver
+            android:name=".bluetooth.BleScanReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.pixelpods.app.action.BLE_SCAN_RESULT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".widget.PixelPodsWidgetReceiver"
             android:exported="true">
             <intent-filter>
@@ -87,6 +96,22 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/pixelpods_widget_info" />
         </receiver>
+
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:ignore="MissingClass"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
     </application>
 
 </manifest>

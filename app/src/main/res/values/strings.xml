@@ -9,4 +9,13 @@
     <string name="case_open_channel_name">Case Open Sheet</string>
     <string name="case_open_channel_desc">Fallback popup notification when opening your AirPods case without overlay permission.</string>
     <string name="widget_description">Live Left, Right, and Case battery with instant Noise Control switching.</string>
+    <string name="widget_label_left">Left</string>
+    <string name="widget_label_right">Right</string>
+    <string name="widget_label_case">Case</string>
+    <string name="widget_battery_unknown">--</string>
+    <string name="widget_status_disconnected">Disconnected</string>
+    <string name="widget_mode_off">Off</string>
+    <string name="widget_mode_transparency">Transp.</string>
+    <string name="widget_mode_adaptive">Adaptive</string>
+    <string name="widget_mode_anc">ANC</string>
 </resources>
