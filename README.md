@@ -9,9 +9,14 @@ PixelPods communicates directly over **BLE Continuity** (`0x004C` / `0x2720`) an
 ## Features
 
 ### Battery, Case Lid & Acoustic Intelligence
-- **1% Battery, Proximity Keys & Placement Tracking:** Left, Right, and MagSafe Case percentages (with `0x05` Charging Optimized support), charging indicators, ear placement (`In ear`, `Out`, `In case`), and reliable `CaseLidState` (`Lid open`, `Closed`, `Empty`, `--`). Automatically requests AAP `0x30`/`0x31` Proximity Keys (`IRK` + `ENC_KEY`) so your AirPods' rotating BLE RPA addresses are cryptographically verified and Continuity payloads decrypt to exact `BLE 1%` readings even before Classic L2CAP finishes connecting.
+- **1% Battery, Proximity Keys & Placement Tracking:** Left, Right, and MagSafe Case percentages (with `0x05` Charging Optimized support), charging indicators, ear placement (`In ear`, `Out`, `In case`, `Offline` for AAP `0x06` `0x03`), and reliable `CaseLidState` (`Lid open`, `Closed`, `Empty`, `--`). Fixed AAP `0x08` Primary Pod decoding (`0x01`=Left, `0x02`=Right) keeps Left/Right in-ear and charging states accurate across dynamic primary-bud swaps, backed by automatic L/R mismatch detection and a **Swap Left / Right telemetry** override in Protocol Lab. Automatically requests AAP `0x30`/`0x31` Proximity Keys (`IRK` + `ENC_KEY`) so your AirPods' rotating BLE RPA addresses are cryptographically verified and Continuity payloads decrypt to exact `BLE 1%` readings even before Classic L2CAP finishes connecting.
 - **All 4 Listening Modes:** `Off` (with `0x34` Allow Off TX & echo), `Transparency`, `Adaptive` (with inline Adaptive Noise Control slider), and `Noise Cancelling` — working with **one or both buds** (`One-Bud ANC` enabled by default).
 - **Acoustic Intelligence:** `Conversation Awareness`, `Personalized Volume`, and `Loud Sound Reduction`.
+
+### Multi-Band Equalizer Tab
+- **10-Band Auto Hybrid EQ (`DynamicsProcessing`):** Dedicated **Equalizer** bottom tab with a smooth monotone-cubic frequency-response curve, 10 vertical band faders (`31 Hz–16 kHz`, `±12 dB`, `0.5 dB` steps, tap/drag/double-tap-to-zero), and **Only when AirPods connected** auto-bypass so Pixel speakers stay untouched.
+- **Headroom & Presets:** Automatic anti-clipping preamp headroom calculation (or manual `-12..+6 dB` preamp), soft anti-clipping limiter, 6 built-in presets (`Flat`, `Bass Boost`, `Vocal`, `Treble`, `V-Shape`, `Neutral / Studio`), full custom preset management (Save, Update, Rename, Duplicate, Delete — up to 32 custom presets), and **AutoEQ / Wavelet `GraphicEQ:`** clipboard import/export with log10-frequency resampling.
+- **AirPods Hardware 3-Band EQ (AAP `0x63`):** Optional toggle and `Low` / `Mid` / `High` (`0–100`, `50` neutral) controls for AirPods Pro 3 built-in DSP on firmware `9A+`.
 
 ### Live Automation & Power Efficiency
 - **In-Ear Auto Play/Pause:** Pauses media automatically when one AirPod leaves your ear (350 ms debounce, call-mode guard) and resumes on re-insertion within a configurable grace window (`Off`, `30s`, `60s` default, `2 min`, or `Always`).
@@ -23,11 +28,11 @@ PixelPods communicates directly over **BLE Continuity** (`0x004C` / `0x2720`) an
 - **Audio & Device:** Microphone selection (`Automatic`, `Always Left`, `Always Right`), dual-byte Tone Volume (`0x1F`, `15%–100%`), Charging Case Sounds (`0x31`), Rename AirPods (`0x1A 0x00 0x01`), safe localized **Find Buds** stereo chime (automatically blocks or stops playback if a bud is in-ear), and per-cycle **Low-Battery Alerts** (`<= 15%`, re-arms at charging or `>= 20%`).
 
 ### Native Pixel Surfaces
-- **Floating Case-Open Overlay:** Pops up smoothly over your homescreen via `WindowManager` (`CaseOpenOverlayController` with optional `SYSTEM_ALERT_WINDOW`, swipe-down / auto-dismiss on inactivity or case close) and falls back gracefully to a high-priority heads-up notification (`CaseOpenSheetActivity`).
+- **Floating Case-Open Overlay:** Pops up smoothly over your homescreen via `WindowManager` (`CaseOpenOverlayController` with optional `SYSTEM_ALERT_WINDOW`, swipe-down / auto-dismiss on inactivity or case close) and falls back gracefully to a high-priority heads-up notification (`CaseOpenSheetActivity`). Includes a built-in 2-step **Android 15–17 Sideloaded Restricted Settings** unlock guide (`Open App Info` → `⋮` → `Allow restricted settings` → `Allow overlay`).
 - **Persistent Notification (Connected Only):** Live L/R/Case battery and 1-tap mode action buttons while AirPods are connected.
 - **Quick Settings Tile:** Active Pixel tile displaying live battery/mode and cycling Noise Control modes.
 - **Native Material You Widget:** Ultra-lean `AppWidgetProvider` + `RemoteViews` home screen widget using Android dynamic system colors (Light & Dark), live battery pills, 1-tap mode switching, and O(1) zero-work skip when unpinned.
-- **Protocol Lab:** Built-in hardware diagnostics (including Case Lid & Proximity Keys status, Test Popup trigger), Android 17 `CompanionDeviceManager` association, raw hex TX probing, and on-demand copyable TX/RX/BLE packet logs.
+- **Protocol Lab:** Built-in hardware diagnostics (Case Lid, Proximity Keys, Hardware EQ `0x63`, L/R mismatch alerts & Swap L/R calibration override, Test Popup trigger), Android 17 `CompanionDeviceManager` association, raw hex TX probing, and on-demand copyable TX/RX/BLE packet logs.
 
 ---
 
@@ -43,7 +48,7 @@ PixelPods communicates directly over **BLE Continuity** (`0x004C` / `0x2720`) an
 
 - **Offline by Construction:** Zero `INTERNET`, zero `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`, zero telephony permissions, and zero `WAKE_LOCK` / `ACCESS_NETWORK_STATE` / `RECEIVE_BOOT_COMPLETED` (`BLUETOOTH_SCAN` carries `neverForLocation`).
 - **Android 17 Background Compliance:** Uses `CompanionDeviceManager` + `CompanionDeviceService` presence observation and an on-demand `connectedDevice` foreground service guarded on `BLUETOOTH_CONNECT`.
-- **Ultra-Lean Stack:** Jetpack Compose + Material 3 (BOM `2026.06.01`), lightweight Compose back-stack (no `navigation-compose`), native Material You `RemoteViews` AppWidget (no Glance / WorkManager / Room / DataStore / Protobuf), `HiddenApiBypass 6.1`, hand-authored vector icons (`PixelPodsIcons.kt`), `allowBackup="false"`, English locale filtering, and R8 minification/resource shrinking (`~2.26 MiB` release APK, `~1.13 MiB` gzip download).
+- **Ultra-Lean Stack:** Jetpack Compose + Material 3 (BOM `2026.06.01`), lightweight Compose back-stack (no `navigation-compose`), native Material You `RemoteViews` AppWidget (no Glance / WorkManager / Room / DataStore / Protobuf), `HiddenApiBypass 6.1`, hand-authored vector icons (`PixelPodsIcons.kt`), `allowBackup="false"`, English locale filtering, and R8 minification/resource shrinking (`~2.38 MiB` release APK, `~1.18 MiB` gzip download).
 
 ---
 
@@ -51,17 +56,18 @@ PixelPods communicates directly over **BLE Continuity** (`0x004C` / `0x2720`) an
 
 ```text
 app/src/main/java/com/pixelpods/app/
-├── model/          # Capability registry (HeadphoneModel) & immutable state/actions (PodsState)
+├── model/          # Capability registry (HeadphoneModel) & immutable state/actions (PodsState, EqModels)
 ├── protocol/       # Pure-Kotlin engines (0 Android imports, JVM unit-tested)
 │   ├── BleContinuityParser.kt
 │   ├── ProximityCrypto.kt
 │   ├── AapPackets.kt
 │   ├── PodsSessionEngine.kt
+│   ├── EqEngine.kt
 │   ├── AutomationEngine.kt
 │   └── BatteryAlertEngine.kt
-├── bluetooth/      # Android 17 L2CAP transport, BLE scanner + BleScanReceiver, CDM, connected-only FGS, QS Tile, Media/Audio adapters
-├── data/           # PodsRepository & private SharedPreferences store (incl. Proximity Keys)
-├── ui/             # Material 3 Expressive screens (Home, Controls, AudioDevice, ProtocolLab), CaseOpenOverlayController & CaseOpenSheetActivity
+├── bluetooth/      # Android 17 L2CAP transport, BLE scanner + BleScanReceiver, CDM, connected-only FGS, QS Tile, DynamicsProcessing EQ & Media/Audio adapters
+├── data/           # PodsRepository & private SharedPreferences store (incl. Proximity Keys & EQ presets)
+├── ui/             # Material 3 Expressive screens (Home, Equalizer, Controls, AudioDevice, ProtocolLab), CaseOpenOverlayController & CaseOpenSheetActivity
 └── widget/         # Native Material You RemoteViews AppWidget (PixelPodsWidget & PixelPodsWidgetReceiver)
 ```
 
