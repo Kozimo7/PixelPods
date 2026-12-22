@@ -10,18 +10,22 @@ import com.pixelpods.app.bluetooth.AapTransport
 import com.pixelpods.app.bluetooth.AapTransportEvent
 import com.pixelpods.app.bluetooth.AndroidAudioMediaAdapter
 import com.pixelpods.app.bluetooth.AndroidBluetoothProfileAdapter
+import com.pixelpods.app.bluetooth.AndroidDynamicsEqController
 import com.pixelpods.app.bluetooth.AndroidFindBudsPlayer
 import com.pixelpods.app.bluetooth.AndroidL2capAapTransport
 import com.pixelpods.app.bluetooth.BleContinuityScanner
 import com.pixelpods.app.bluetooth.BluetoothPermissions
 import com.pixelpods.app.bluetooth.BluetoothProfilePort
 import com.pixelpods.app.bluetooth.CompanionLinkManager
+import com.pixelpods.app.bluetooth.EqualizerPort
 import com.pixelpods.app.bluetooth.FindBudsPort
 import com.pixelpods.app.bluetooth.MediaControlPort
 import com.pixelpods.app.bluetooth.PixelPodsService
 import com.pixelpods.app.model.BondedDeviceSummary
 import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.EarPlacement
+import com.pixelpods.app.model.EqAction
+import com.pixelpods.app.model.EqUiState
 import com.pixelpods.app.model.FindBudsTarget
 import com.pixelpods.app.model.HeadphoneModel
 import com.pixelpods.app.model.ListeningMode
@@ -40,6 +44,7 @@ import com.pixelpods.app.protocol.BatteryAlertState
 import com.pixelpods.app.protocol.BleContinuityParser
 import com.pixelpods.app.protocol.BleContinuitySnapshot
 import com.pixelpods.app.protocol.EarAutomationState
+import com.pixelpods.app.protocol.EqEngine
 import com.pixelpods.app.protocol.LidAutomationState
 import com.pixelpods.app.protocol.LowBatteryAlert
 import com.pixelpods.app.protocol.PodsSessionEngine
@@ -74,6 +79,7 @@ class PodsRepository(
     private val mediaControlPort: MediaControlPort = AndroidAudioMediaAdapter(context),
     private val bluetoothProfilePort: BluetoothProfilePort = AndroidBluetoothProfileAdapter(context),
     private val findBudsPort: FindBudsPort = AndroidFindBudsPlayer(),
+    private val equalizerPort: EqualizerPort = AndroidDynamicsEqController(context),
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     hiddenApiBypassStatus: String = "Active",
 ) {
@@ -85,6 +91,7 @@ class PodsRepository(
     private val logBuffer = ArrayDeque<ProtocolLogEntry>(MAX_LOG_ENTRIES)
 
     private val initialPrefs = preferencesStore.load()
+    private val initialEqConfig = preferencesStore.loadEqConfig()
 
     private val _uiState = MutableStateFlow(
         PodsUiState(
@@ -95,6 +102,11 @@ class PodsRepository(
                 oneBudAncEnabled = initialPrefs.oneBudAncEnabled,
             ),
             preferences = initialPrefs,
+            eq = EqUiState(
+                config = initialEqConfig,
+                attachmentStatus = equalizerPort.status.value.attachmentStatus,
+                activeSessionCount = equalizerPort.status.value.activeSessionCount,
+            ),
         ),
     )
     val uiState: StateFlow<PodsUiState> = _uiState.asStateFlow()
@@ -144,6 +156,27 @@ class PodsRepository(
                 handleTransportEvent(event)
             }
         }
+
+        scope.launch {
+            equalizerPort.status.collect { runtimeStatus ->
+                updateUiState { current ->
+                    if (current.eq.attachmentStatus == runtimeStatus.attachmentStatus &&
+                        current.eq.activeSessionCount == runtimeStatus.activeSessionCount
+                    ) {
+                        current
+                    } else {
+                        current.copy(
+                            eq = current.eq.copy(
+                                attachmentStatus = runtimeStatus.attachmentStatus,
+                                activeSessionCount = runtimeStatus.activeSessionCount,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        syncEqualizer()
     }
 
     fun setAppForeground(foreground: Boolean) {
@@ -398,6 +431,101 @@ class PodsRepository(
                 _protocolLog.value = emptyList()
             }
         }
+    }
+
+    fun dispatchEq(action: EqAction) {
+        when (action) {
+            is EqAction.SetHardwareEq -> {
+                val prev = _uiState.value.telemetry
+                val prevEnabled = prev.hardwareEqEnabled
+                val prevLow = prev.hardwareEqLow
+                val prevMid = prev.hardwareEqMid
+                val prevHigh = prev.hardwareEqHigh
+                val clampedLow = action.low.coerceIn(0, 100)
+                val clampedMid = action.mid.coerceIn(0, 100)
+                val clampedHigh = action.high.coerceIn(0, 100)
+                sendAapCommand(
+                    bytes = AapPackets.setCustomEq(action.enabled, clampedLow, clampedMid, clampedHigh),
+                    description = "Set Hardware EQ: ${if (action.enabled) "On" else "Off"} ($clampedLow/$clampedMid/$clampedHigh)",
+                    optimisticUpdate = {
+                        copy(
+                            hardwareEqEnabled = action.enabled,
+                            hardwareEqLow = clampedLow,
+                            hardwareEqMid = clampedMid,
+                            hardwareEqHigh = clampedHigh,
+                        )
+                    },
+                    revertUpdate = {
+                        copy(
+                            hardwareEqEnabled = prevEnabled,
+                            hardwareEqLow = prevLow,
+                            hardwareEqMid = prevMid,
+                            hardwareEqHigh = prevHigh,
+                        )
+                    },
+                )
+            }
+
+            is EqAction.SetSwapLeftRightTelemetry -> {
+                val nextPrefs = synchronized(stateLock) {
+                    val current = _uiState.value
+                    val wasSwapped = current.preferences.swapLeftRightTelemetry
+                    val updatedPrefs = current.preferences.copy(swapLeftRightTelemetry = action.enabled)
+                    val reboundTelemetry = PodsSessionEngine.rebindLeftRightTelemetry(
+                        current = current.telemetry,
+                        wasSwapped = wasSwapped,
+                        nowSwapped = action.enabled,
+                    )
+                    _uiState.value = current.copy(
+                        telemetry = reboundTelemetry,
+                        preferences = updatedPrefs,
+                    )
+                    updatedPrefs
+                }
+                preferencesStore.save(nextPrefs)
+                appendLog(LogDirection.SYS, "L/R telemetry swap=${action.enabled}")
+            }
+
+            EqAction.DismissNotice -> {
+                updateUiState { current ->
+                    if (current.eq.lastNotice == null) {
+                        current
+                    } else {
+                        current.copy(eq = current.eq.copy(lastNotice = null))
+                    }
+                }
+            }
+
+            else -> {
+                val (configToPersist, configChanged) = synchronized(stateLock) {
+                    val current = _uiState.value
+                    val reduction = EqEngine.reduceAction(current.eq.config, action)
+                    val changed = reduction.config != current.eq.config
+                    val nextNotice = reduction.notice ?: if (changed) null else current.eq.lastNotice
+                    if (changed || nextNotice != current.eq.lastNotice) {
+                        _uiState.value = current.copy(
+                            eq = current.eq.copy(
+                                config = reduction.config,
+                                lastNotice = nextNotice,
+                            ),
+                        )
+                    }
+                    reduction.config to changed
+                }
+                if (configChanged) {
+                    preferencesStore.saveEqConfig(configToPersist)
+                    syncEqualizer()
+                }
+            }
+        }
+    }
+
+    private fun syncEqualizer() {
+        val (config, isConnected) = synchronized(stateLock) {
+            val state = _uiState.value
+            state.eq.config to state.telemetry.isAapConnected
+        }
+        equalizerPort.sync(config, isConnected)
     }
 
     fun nextListeningMode(): ListeningMode {
@@ -762,8 +890,9 @@ class PodsRepository(
         synchronized(stateLock) {
             lidTimeoutJob?.cancel()
             val token = ++lidTimeoutToken
+            val timeoutMs = lidOpenTimeoutMs(_uiState.value.telemetry)
             lidTimeoutJob = scope.launch {
-                delay(LID_OPEN_TIMEOUT_MS)
+                delay(timeoutMs)
                 val shouldEmitClose = synchronized(stateLock) {
                     if (lidTimeoutToken != token) return@synchronized false
                     val currentState = _uiState.value
@@ -775,6 +904,11 @@ class PodsRepository(
                     val changed = transition.telemetry != currentState.telemetry
                     if (changed) {
                         _uiState.value = currentState.copy(telemetry = transition.telemetry)
+                        if (currentState.telemetry.lidState == CaseLidState.OPEN &&
+                            transition.telemetry.lidState != CaseLidState.OPEN
+                        ) {
+                            lidAutomationState = lidAutomationState.copy(lastLidOpen = false)
+                        }
                     }
                     changed
                 }
@@ -782,6 +916,19 @@ class PodsRepository(
                     _caseCloseEvents.tryEmit(Unit)
                 }
             }
+        }
+    }
+
+    private fun lidOpenTimeoutMs(telemetry: PodsTelemetry): Long {
+        val anyBudInCaseOrDisconnected =
+            telemetry.leftPlacement == EarPlacement.IN_CASE ||
+                telemetry.rightPlacement == EarPlacement.IN_CASE ||
+                telemetry.leftPlacement == EarPlacement.DISCONNECTED ||
+                telemetry.rightPlacement == EarPlacement.DISCONNECTED
+        return if (anyBudInCaseOrDisconnected) {
+            LID_OPEN_TIMEOUT_IN_CASE_MS
+        } else {
+            LID_OPEN_TIMEOUT_OUT_OF_CASE_MS
         }
     }
 
@@ -968,6 +1115,16 @@ class PodsRepository(
                 )
             }
 
+            val lidClosedByAap = input is SessionInput.InboundAapEvent &&
+                (input.event is AapEvent.BatteryUpdate || input.event is AapEvent.EarDetectionUpdate) &&
+                currentState.telemetry.lidState == CaseLidState.OPEN &&
+                transition.telemetry.lidState == CaseLidState.CLOSED
+            if (lidClosedByAap) {
+                lidAutomationState = lidAutomationState.copy(lastLidOpen = false)
+            }
+            val aapConnectionChanged =
+                currentState.telemetry.isAapConnected != transition.telemetry.isAapConnected
+
             SessionReductionResult(
                 changed = changed,
                 telemetry = transition.telemetry,
@@ -975,6 +1132,8 @@ class PodsRepository(
                 preferencesToPersist = preferencesToPersist,
                 keysToPersist = keysToPersist,
                 batteryAlerts = batteryAlerts,
+                lidClosedByAap = lidClosedByAap,
+                aapConnectionChanged = aapConnectionChanged,
             )
         }
 
@@ -984,6 +1143,13 @@ class PodsRepository(
             appendLog(LogDirection.SYS, "Saved proximity keys (redacted)")
         }
         emitBatteryAlerts(reduced.batteryAlerts)
+        if (reduced.lidClosedByAap) {
+            cancelLidTimeout()
+            _caseCloseEvents.tryEmit(Unit)
+        }
+        if (reduced.aapConnectionChanged) {
+            syncEqualizer()
+        }
 
         if (input is SessionInput.InboundAapEvent && input.event is AapEvent.EarDetectionUpdate) {
             // Auto-stop chime immediately if user places a bud in their ear.
@@ -1184,11 +1350,14 @@ class PodsRepository(
         val preferencesToPersist: PodsPreferences?,
         val keysToPersist: Pair<ByteArray?, ByteArray?>?,
         val batteryAlerts: List<LowBatteryAlert>,
+        val lidClosedByAap: Boolean,
+        val aapConnectionChanged: Boolean,
     )
 
     private companion object {
         const val MAX_LOG_ENTRIES = 200
-        const val LID_OPEN_TIMEOUT_MS = 20_000L
+        const val LID_OPEN_TIMEOUT_IN_CASE_MS = 7_000L
+        const val LID_OPEN_TIMEOUT_OUT_OF_CASE_MS = 10_000L
         const val OPCODE_PROXIMITY_KEYS = 0x31
         const val RPA_TYPE_MASK = 0xC0
         const val RPA_TYPE_BITS = 0x40
