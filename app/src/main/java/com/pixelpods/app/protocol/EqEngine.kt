@@ -456,6 +456,7 @@ object EqEngine {
         is EqAction.DeleteCustomPreset -> deleteCustomPreset(config, action.presetId)
         is EqAction.ImportGraphicEq -> importGraphicEq(config, action.rawText, action.suggestedName)
         EqAction.DismissNotice,
+        EqAction.Reattach,
         is EqAction.SetHardwareEq,
         is EqAction.SetSwapLeftRightTelemetry -> EqReduction(config)
     }

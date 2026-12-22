@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,6 +100,7 @@ import com.pixelpods.app.model.EqAction
 import com.pixelpods.app.model.EqAttachmentStatus
 import com.pixelpods.app.model.EqConfig
 import com.pixelpods.app.model.EqPreset
+import com.pixelpods.app.model.EqUiState
 import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.protocol.EqEngine
 import com.pixelpods.app.ui.icons.PixelPodsIcons
@@ -225,12 +227,12 @@ fun EqualizerScreen(
         ) {
             item(key = "master_eq") {
                 MasterEqCard(
-                    config = config,
-                    status = eq.attachmentStatus,
+                    eq = eq,
                     onSetEnabled = { onEqAction(EqAction.SetEnabled(it)) },
                     onSetOnlyWhenAirPodsConnected = {
                         onEqAction(EqAction.SetOnlyWhenAirPodsConnected(it))
                     },
+                    onReattach = { onEqAction(EqAction.Reattach) },
                 )
             }
 
@@ -369,17 +371,50 @@ fun EqualizerScreen(
 
 @Composable
 private fun MasterEqCard(
-    config: EqConfig,
-    status: EqAttachmentStatus,
+    eq: EqUiState,
     onSetEnabled: (Boolean) -> Unit,
     onSetOnlyWhenAirPodsConnected: (Boolean) -> Unit,
+    onReattach: () -> Unit,
 ) {
+    val config = eq.config
+    val status = eq.attachmentStatus
     val masterSupporting = when {
         !config.enabled -> "10-band Android DynamicsProcessing EQ"
         status == EqAttachmentStatus.WAITING_FOR_AIRPODS -> "Armed · waiting for AirPods connection"
         status == EqAttachmentStatus.UNAVAILABLE -> "Audio effect unavailable on current output"
         else -> "${status.label} · ${if (config.onlyWhenAirPodsConnected) "AirPods only" else "All outputs"}"
     }
+
+    val outputText = eq.routedOutputLabel.ifBlank { "System audio" }
+    val liveStatusLine = when {
+        !config.enabled -> "Output: $outputText · Off"
+        status == EqAttachmentStatus.WAITING_FOR_AIRPODS -> "Output: $outputText · Waiting for AirPods"
+        status == EqAttachmentStatus.UNAVAILABLE -> "Output: $outputText · Unavailable"
+        !eq.hasControl -> "Output: $outputText · Waiting for control"
+        eq.activeSessionPackages.isNotEmpty() -> {
+            val pkgSummary = if (eq.activeSessionPackages.size == 1) {
+                eq.activeSessionPackages.first()
+            } else {
+                "${eq.activeSessionPackages.first()} +${eq.activeSessionPackages.size - 1}"
+            }
+            "Output: $outputText · Active in $pkgSummary"
+        }
+        eq.preEqVerified -> "Output: $outputText · Pre-EQ active"
+        else -> "Output: $outputText · Attached"
+    }
+    val liveStatusColor = when {
+        !config.enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+        status == EqAttachmentStatus.UNAVAILABLE -> MaterialTheme.colorScheme.error
+        status == EqAttachmentStatus.WAITING_FOR_AIRPODS || !eq.hasControl ->
+            MaterialTheme.colorScheme.primary
+        eq.preEqVerified || eq.activeSessionPackages.isNotEmpty() ->
+            MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val showBluetoothGlobalHint = config.enabled &&
+        (status == EqAttachmentStatus.ACTIVE_GLOBAL || status == EqAttachmentStatus.UNAVAILABLE) &&
+        eq.routedOutputLabel.contains("Bluetooth", ignoreCase = true) &&
+        eq.activeSessionCount == 0
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -411,13 +446,11 @@ private fun MasterEqCard(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
             )
             ListItem(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
-                    .toggleable(
-                        value = config.onlyWhenAirPodsConnected,
-                        role = Role.Switch,
-                        onValueChange = onSetOnlyWhenAirPodsConnected,
-                    ),
+                modifier = Modifier.toggleable(
+                    value = config.onlyWhenAirPodsConnected,
+                    role = Role.Switch,
+                    onValueChange = onSetOnlyWhenAirPodsConnected,
+                ),
                 headlineContent = { Text("Only when AirPods connected") },
                 supportingContent = {
                     Text("Automatically bypasses on Pixel speakers and other devices")
@@ -432,6 +465,58 @@ private fun MasterEqCard(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
             )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = liveStatusLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = liveStatusColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = onReattach,
+                        enabled = config.enabled,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = PixelPodsIcons.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Reattach",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showBluetoothGlobalHint,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    Text(
+                        text = "If a Bluetooth app ignores global EQ on Pixel, pause/play once or enable 'Disable Bluetooth A2DP hardware offload' in Developer Options.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
@@ -1078,7 +1163,9 @@ private fun PreampAndLimiterCard(
                             )
                             Text(
                                 text = "${formatSignedDb(snapHalfPreampDb(manualSliderPos))} dB",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }

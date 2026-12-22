@@ -18,6 +18,7 @@ import com.pixelpods.app.bluetooth.BluetoothPermissions
 import com.pixelpods.app.bluetooth.BluetoothProfilePort
 import com.pixelpods.app.bluetooth.CompanionLinkManager
 import com.pixelpods.app.bluetooth.EqualizerPort
+import com.pixelpods.app.bluetooth.EqualizerRuntimeStatus
 import com.pixelpods.app.bluetooth.FindBudsPort
 import com.pixelpods.app.bluetooth.MediaControlPort
 import com.pixelpods.app.bluetooth.PixelPodsService
@@ -83,6 +84,7 @@ class PodsRepository(
 
     private val initialPrefs = preferencesStore.load()
     private val initialEqConfig = preferencesStore.loadEqConfig()
+    private val initialEqStatus = equalizerPort.status.value
 
     private val _uiState = MutableStateFlow(
         PodsUiState(
@@ -95,8 +97,12 @@ class PodsRepository(
             preferences = initialPrefs,
             eq = EqUiState(
                 config = initialEqConfig,
-                attachmentStatus = equalizerPort.status.value.attachmentStatus,
-                activeSessionCount = equalizerPort.status.value.activeSessionCount,
+                attachmentStatus = initialEqStatus.attachmentStatus,
+                activeSessionCount = initialEqStatus.activeSessionCount,
+                hasControl = initialEqStatus.hasControl,
+                preEqVerified = initialEqStatus.preEqVerified,
+                routedOutputLabel = initialEqStatus.routedOutputLabel,
+                activeSessionPackages = initialEqStatus.activeSessionPackages,
             ),
         ),
     )
@@ -139,20 +145,34 @@ class PodsRepository(
         }
 
         scope.launch {
+            var previousBluetoothMediaRouted = equalizerPort.status.value.isBluetoothMediaRouted
             equalizerPort.status.collect { runtimeStatus ->
                 updateUiState { current ->
-                    if (current.eq.attachmentStatus == runtimeStatus.attachmentStatus &&
-                        current.eq.activeSessionCount == runtimeStatus.activeSessionCount
+                    val eq = current.eq
+                    if (eq.attachmentStatus == runtimeStatus.attachmentStatus &&
+                        eq.activeSessionCount == runtimeStatus.activeSessionCount &&
+                        eq.hasControl == runtimeStatus.hasControl &&
+                        eq.preEqVerified == runtimeStatus.preEqVerified &&
+                        eq.routedOutputLabel == runtimeStatus.routedOutputLabel &&
+                        eq.activeSessionPackages == runtimeStatus.activeSessionPackages
                     ) {
                         current
                     } else {
                         current.copy(
-                            eq = current.eq.copy(
+                            eq = eq.copy(
                                 attachmentStatus = runtimeStatus.attachmentStatus,
                                 activeSessionCount = runtimeStatus.activeSessionCount,
+                                hasControl = runtimeStatus.hasControl,
+                                preEqVerified = runtimeStatus.preEqVerified,
+                                routedOutputLabel = runtimeStatus.routedOutputLabel,
+                                activeSessionPackages = runtimeStatus.activeSessionPackages,
                             ),
                         )
                     }
+                }
+                if (runtimeStatus.isBluetoothMediaRouted != previousBluetoothMediaRouted) {
+                    previousBluetoothMediaRouted = runtimeStatus.isBluetoothMediaRouted
+                    syncEqualizer(runtimeStatus)
                 }
             }
         }
@@ -451,6 +471,19 @@ class PodsRepository(
                 }
             }
 
+            EqAction.Reattach -> {
+                syncEqualizer()
+                equalizerPort.reattach()
+                updateUiState { current ->
+                    current.copy(
+                        eq = current.eq.copy(
+                            lastNotice = "Reattached equalizer to active audio output",
+                        ),
+                    )
+                }
+                appendLog(LogDirection.SYS, "Equalizer reattached to active audio output")
+            }
+
             else -> {
                 val (configToPersist, configChanged) = synchronized(stateLock) {
                     val current = _uiState.value
@@ -475,12 +508,15 @@ class PodsRepository(
         }
     }
 
-    private fun syncEqualizer() {
-        val (config, isConnected) = synchronized(stateLock) {
-            val state = _uiState.value
-            state.eq.config to state.telemetry.isAapConnected
+    private fun syncEqualizer(eqRuntimeStatus: EqualizerRuntimeStatus = equalizerPort.status.value) {
+        val state = synchronized(stateLock) { _uiState.value }
+        val associatedAddress = state.preferences.associatedAddress
+        val isConnected = when {
+            state.telemetry.isAapConnected -> true
+            associatedAddress != null -> bluetoothProfilePort.isA2dpConnected(associatedAddress)
+            else -> eqRuntimeStatus.isBluetoothMediaRouted
         }
-        equalizerPort.sync(config, isConnected)
+        equalizerPort.sync(state.eq.config, isConnected)
     }
 
     fun nextListeningMode(): ListeningMode {
@@ -527,6 +563,7 @@ class PodsRepository(
             bluetoothProfilePort.isDeviceAudioConnected(address) { connected ->
                 if (connected) {
                     scope.launch {
+                        syncEqualizer()
                         val latestAddress = _uiState.value.preferences.associatedAddress
                         if (!aapTransport.isActiveOrConnecting &&
                             address.equals(latestAddress, ignoreCase = true)
@@ -540,6 +577,7 @@ class PodsRepository(
             }
         }
 
+        syncEqualizer()
         syncIdleBleWatchIfServiceStopped()
     }
 
@@ -582,6 +620,9 @@ class PodsRepository(
                 bondedDevices = bonded,
                 isCdmAssociated = cdmAssociated,
             )
+        }
+        if (autoPicked != null) {
+            syncEqualizer()
         }
     }
 
@@ -638,6 +679,7 @@ class PodsRepository(
                 aapTransport.disconnect()
             }
         }
+        syncEqualizer()
     }
 
     fun onAclConnected(device: BluetoothDevice?) {
@@ -651,6 +693,7 @@ class PodsRepository(
             appendLog(LogDirection.SYS, "Classic ACL connected for associated AirPods; opening AAP L2CAP")
             aapTransport.connect(address)
         }
+        syncEqualizer()
     }
 
     fun onAclDisconnected(device: BluetoothDevice?) {
@@ -663,6 +706,7 @@ class PodsRepository(
             }
             cancelLidTimeout()
             aapTransport.disconnect()
+            syncEqualizer()
         }
     }
 
@@ -935,6 +979,7 @@ class PodsRepository(
         updateUiState {
             it.copy(isCdmAssociated = cdmAssociated)
         }
+        syncEqualizer()
         if (!BluetoothPermissions.hasConnect(context)) return
         PixelPodsService.startIfPermitted(context)
         aapTransport.connect(address)

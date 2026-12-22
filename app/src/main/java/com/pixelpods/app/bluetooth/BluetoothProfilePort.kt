@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 interface BluetoothProfilePort {
     fun connectAudioProfiles(address: String)
     fun isDeviceAudioConnected(address: String, onResult: (Boolean) -> Unit) = onResult(false)
+    fun isA2dpConnected(address: String?): Boolean = false
 }
 
 /**
@@ -22,6 +23,14 @@ class AndroidBluetoothProfileAdapter(context: Context) : BluetoothProfilePort {
     private val appContext = context.applicationContext
     private val bluetoothManager = appContext.getSystemService(BluetoothManager::class.java)
 
+    @Volatile
+    private var a2dpProxy: BluetoothProfile? = null
+    private val a2dpProxyBinding = AtomicBoolean(false)
+
+    init {
+        ensureA2dpProxy()
+    }
+
     @SuppressLint("MissingPermission")
     override fun connectAudioProfiles(address: String) {
         if (!BluetoothPermissions.hasConnect(appContext)) return
@@ -31,6 +40,39 @@ class AndroidBluetoothProfileAdapter(context: Context) : BluetoothProfilePort {
 
         connectProfile(adapter, device, BluetoothProfile.A2DP)
         connectProfile(adapter, device, BluetoothProfile.HEADSET)
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun isA2dpConnected(address: String?): Boolean {
+        if (!BluetoothPermissions.hasConnect(appContext)) return false
+        val adapter = bluetoothManager?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+
+        val a2dpState = runCatching {
+            adapter.getProfileConnectionState(BluetoothProfile.A2DP)
+        }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
+        if (a2dpState != BluetoothAdapter.STATE_CONNECTED) return false
+
+        if (address.isNullOrBlank()) return true
+
+        val proxy = a2dpProxy
+        if (proxy != null) {
+            val matched = runCatching {
+                proxy.connectedDevices.any { device ->
+                    device.address.equals(address, ignoreCase = true)
+                }
+            }.getOrNull()
+            if (matched != null) return matched
+        } else {
+            ensureA2dpProxy()
+        }
+
+        // Fallback while A2DP proxy finishes binding: verify the target remote device has an active link.
+        return runCatching {
+            val remote = adapter.getRemoteDevice(address)
+            val isConnectedMethod = remote.javaClass.getMethod("isConnected")
+            (isConnectedMethod.invoke(remote) as? Boolean) == true
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")
@@ -101,6 +143,40 @@ class AndroidBluetoothProfileAdapter(context: Context) : BluetoothProfilePort {
                     onResult(false)
                 }
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun ensureA2dpProxy() {
+        if (a2dpProxy != null) return
+        if (!BluetoothPermissions.hasConnect(appContext)) return
+        val adapter = bluetoothManager?.adapter ?: return
+        if (!adapter.isEnabled) return
+        if (!a2dpProxyBinding.compareAndSet(false, true)) return
+
+        val requested = runCatching {
+            adapter.getProfileProxy(
+                appContext,
+                object : BluetoothProfile.ServiceListener {
+                    override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                        if (profile == BluetoothProfile.A2DP) {
+                            a2dpProxy = proxy
+                            a2dpProxyBinding.set(false)
+                        }
+                    }
+
+                    override fun onServiceDisconnected(profile: Int) {
+                        if (profile == BluetoothProfile.A2DP) {
+                            a2dpProxy = null
+                            a2dpProxyBinding.set(false)
+                        }
+                    }
+                },
+                BluetoothProfile.A2DP,
+            )
+        }.getOrDefault(false)
+        if (!requested) {
+            a2dpProxyBinding.set(false)
         }
     }
 

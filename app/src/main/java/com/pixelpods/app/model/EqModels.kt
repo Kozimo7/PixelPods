@@ -47,6 +47,10 @@ data class EqUiState(
     val attachmentStatus: EqAttachmentStatus = EqAttachmentStatus.INACTIVE,
     val activeSessionCount: Int = 0,
     val lastNotice: String? = null,
+    val hasControl: Boolean = false,
+    val preEqVerified: Boolean = false,
+    val routedOutputLabel: String = "",
+    val activeSessionPackages: List<String> = emptyList(),
 )
 
 sealed interface EqAction {
@@ -65,6 +69,7 @@ sealed interface EqAction {
     data class DeleteCustomPreset(val presetId: String) : EqAction
     data class ImportGraphicEq(val rawText: String, val suggestedName: String? = null) : EqAction
     data object DismissNotice : EqAction
+    data object Reattach : EqAction
     data class SetHardwareEq(val enabled: Boolean, val low: Int, val mid: Int, val high: Int) : EqAction
     data class SetSwapLeftRightTelemetry(val enabled: Boolean) : EqAction
 }
