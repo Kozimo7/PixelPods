@@ -24,8 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.model.BatteryReading
+import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.PodsTelemetry
 import com.pixelpods.app.model.TelemetrySource
@@ -64,10 +66,14 @@ fun PodsHeroSection(
             )
             HardwareUnitColumn(
                 label = "Case",
-                icon = PixelPodsIcons.ChargingCase,
+                icon = if (telemetry.lidState == CaseLidState.OPEN) {
+                    PixelPodsIcons.ChargingCaseOpen
+                } else {
+                    PixelPodsIcons.ChargingCase
+                },
                 battery = telemetry.caseBattery,
-                statusLabel = if (telemetry.isLidOpen) "Lid open" else "Closed",
-                isHighlighted = telemetry.isLidOpen,
+                statusLabel = telemetry.lidState.label,
+                isHighlighted = telemetry.lidState == CaseLidState.OPEN,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -194,6 +200,8 @@ private fun HardwareUnitColumn(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = statusLabel,
@@ -203,6 +211,8 @@ private fun HardwareUnitColumn(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

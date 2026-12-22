@@ -91,6 +91,32 @@ object PixelPodsIcons {
         }
     }
 
+    val ChargingCaseOpen: ImageVector by lazy {
+        icon("ChargingCaseOpen") {
+            strokePath {
+                // Lower charging case body
+                moveTo(4f, 12f)
+                horizontalLineTo(20f)
+                verticalLineTo(16.5f)
+                curveTo(20f, 18.7f, 18.2f, 20.5f, 16f, 20.5f)
+                horizontalLineTo(8f)
+                curveTo(5.8f, 20.5f, 4f, 18.7f, 4f, 16.5f)
+                close()
+                moveTo(10f, 16.2f)
+                horizontalLineTo(14f)
+
+                // Popped-open lid hinged on the left
+                moveTo(4.5f, 11.1f)
+                lineTo(4.0f, 9.3f)
+                curveTo(3.6f, 7.9f, 4.5f, 6.6f, 5.8f, 6.2f)
+                lineTo(15.5f, 3.6f)
+                curveTo(16.8f, 3.3f, 18.1f, 4.1f, 18.5f, 5.4f)
+                lineTo(19.0f, 7.2f)
+                close()
+            }
+        }
+    }
+
     val AncOn: ImageVector by lazy {
         icon("AncOn") {
             strokePath {
@@ -367,6 +393,17 @@ object PixelPodsIcons {
                 close()
                 moveTo(13.2f, 7.3f)
                 lineTo(16.7f, 10.8f)
+            }
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        icon("Close") {
+            strokePath(strokeWidth = 2f) {
+                moveTo(6f, 6f)
+                lineTo(18f, 18f)
+                moveTo(18f, 6f)
+                lineTo(6f, 18f)
             }
         }
     }

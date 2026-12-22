@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.BuildConfig
 import com.pixelpods.app.bluetooth.BluetoothPermissions
@@ -70,6 +73,8 @@ fun ProtocolLabScreen(
     onAction: (PodsAction) -> Unit,
     onAssociateCdm: (address: String) -> Unit,
     copyableLogs: () -> String,
+    onSetLabVisible: (Boolean) -> Unit,
+    onPreviewPopup: () -> Unit,
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -77,6 +82,11 @@ fun ProtocolLabScreen(
     val telemetry = uiState.telemetry
     val prefs = uiState.preferences
     var rawHexInput by remember { mutableStateOf("04 00 04 00 09 00 34 01 00 00 00") }
+
+    DisposableEffect(Unit) {
+        onSetLabVisible(true)
+        onDispose { onSetLabVisible(false) }
+    }
 
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
 
@@ -102,7 +112,13 @@ fun ProtocolLabScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -136,6 +152,15 @@ fun ProtocolLabScreen(
                         TelemetryRow("HiddenApiBypass", telemetry.hiddenApiBypassStatus)
                         TelemetryRow("BLE Model ID", telemetry.detectedBleModelHex ?: "--")
                         TelemetryRow("BLE Bytes [5..8]", telemetry.bleRawStatusBytesHex ?: "--")
+                        TelemetryRow("Case Lid", telemetry.lidState.label)
+                        TelemetryRow(
+                            "Proximity Keys",
+                            if (telemetry.hasProximityKeys) {
+                                if (telemetry.isOwnerBleVerified) "Active (Verified)" else "Active"
+                            } else {
+                                "Pending"
+                            },
+                        )
                         TelemetryRow("Primary Bud", if (telemetry.isPrimaryLeft) "Left" else "Right")
                         TelemetryRow("Android 17 CDM", if (uiState.isCdmAssociated) "Associated" else "Not associated")
                         if (telemetry.metadataStrings.isNotEmpty()) {
@@ -309,6 +334,10 @@ fun ProtocolLabScreen(
                             enabled = telemetry.isAapConnected,
                             label = { Text("Disconnect") },
                         )
+                        AssistChip(
+                            onClick = onPreviewPopup,
+                            label = { Text("Test Popup") },
+                        )
                     }
 
                     Row(
@@ -413,6 +442,8 @@ private fun TelemetryRow(label: String, value: String) {
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }
