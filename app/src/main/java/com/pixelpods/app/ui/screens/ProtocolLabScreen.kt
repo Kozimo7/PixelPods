@@ -83,7 +83,6 @@ fun ProtocolLabScreen(
     onAssociateCdm: (address: String) -> Unit,
     copyableLogs: () -> String,
     onSetLabVisible: (Boolean) -> Unit,
-    onPreviewPopup: () -> Unit,
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -412,10 +411,6 @@ fun ProtocolLabScreen(
                             onClick = { onAction(PodsAction.Disconnect) },
                             enabled = telemetry.isAapConnected,
                             label = { Text("Disconnect") },
-                        )
-                        AssistChip(
-                            onClick = onPreviewPopup,
-                            label = { Text("Test Popup") },
                         )
                     }
 

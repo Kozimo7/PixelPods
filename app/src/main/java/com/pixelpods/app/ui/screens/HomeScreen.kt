@@ -1,8 +1,5 @@
 package com.pixelpods.app.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,7 +37,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -55,17 +50,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.ListeningMode
@@ -87,18 +78,10 @@ fun HomeScreen(
     onOpenProtocolLab: () -> Unit,
     bottomPadding: Dp = 0.dp,
 ) {
-    val context = LocalContext.current
     val telemetry = uiState.telemetry
     val prefs = uiState.preferences
     val capabilities = telemetry.model.capabilities
     var showAutomationSheet by remember { mutableStateOf(false) }
-    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-    var overlayPromptDismissed by rememberSaveable { mutableStateOf(false) }
-
-    LifecycleResumeEffect(context) {
-        hasOverlayPermission = Settings.canDrawOverlays(context)
-        onPauseOrDispose {}
-    }
 
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
     val resolvedBottomPadding = if (bottomPadding > 0.dp) {
@@ -176,21 +159,6 @@ fun HomeScreen(
                         status = telemetry.status,
                         deviceName = uiState.displayDeviceName,
                         onConnectNow = { onAction(PodsAction.ConnectAssociated) },
-                    )
-                }
-            }
-
-            if (uiState.hasBluetoothPermissions &&
-                prefs.associatedAddress != null &&
-                prefs.caseOpenPopupEnabled &&
-                !hasOverlayPermission &&
-                !overlayPromptDismissed
-            ) {
-                item(key = "overlay_permission_strip") {
-                    OverlayPermissionStrip(
-                        onOpenAppInfo = { openAppInfoSettings(context) },
-                        onAllowOverlay = { openOverlayPermissionSettings(context) },
-                        onDismiss = { overlayPromptDismissed = true },
                     )
                 }
             }
@@ -545,14 +513,9 @@ fun HomeScreen(
             autoPauseEnabled = prefs.autoPauseEnabled,
             autoResumeGrace = prefs.autoResumeGrace,
             autoConnectOnLidOpen = prefs.autoConnectOnLidOpen,
-            caseOpenPopupEnabled = prefs.caseOpenPopupEnabled,
-            hasOverlayPermission = hasOverlayPermission,
             onAutoPauseChange = { onAction(PodsAction.SetAutoPause(it)) },
             onAutoResumeGraceChange = { onAction(PodsAction.SetAutoResumeGrace(it)) },
             onAutoConnectLidChange = { onAction(PodsAction.SetAutoConnectOnLidOpen(it)) },
-            onCaseOpenPopupChange = { onAction(PodsAction.SetCaseOpenPopup(it)) },
-            onOpenAppInfo = { openAppInfoSettings(context) },
-            onOpenOverlaySettings = { openOverlayPermissionSettings(context) },
             onDismiss = { showAutomationSheet = false },
         )
     }
@@ -644,73 +607,6 @@ private fun ConnectPromptRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun OverlayPermissionStrip(
-    onOpenAppInfo: () -> Unit,
-    onAllowOverlay: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = PixelPodsIcons.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = "Enable homescreen case-open popup",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Text(
-                text = "Sideloaded on Android 15+? Step 1: Open App Info → tap ⋮ (top right) → Allow restricted settings. Step 2: Allow display over other apps.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onOpenAppInfo,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Open App Info")
-                }
-                FilledTonalButton(
-                    onClick = onAllowOverlay,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Allow overlay")
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Dismiss")
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun AdaptiveLevelPanel(
     level: Int,
@@ -761,14 +657,9 @@ private fun AutomationBottomSheet(
     autoPauseEnabled: Boolean,
     autoResumeGrace: AutoResumeGrace,
     autoConnectOnLidOpen: Boolean,
-    caseOpenPopupEnabled: Boolean,
-    hasOverlayPermission: Boolean,
     onAutoPauseChange: (Boolean) -> Unit,
     onAutoResumeGraceChange: (AutoResumeGrace) -> Unit,
     onAutoConnectLidChange: (Boolean) -> Unit,
-    onCaseOpenPopupChange: (Boolean) -> Unit,
-    onOpenAppInfo: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -843,76 +734,6 @@ private fun AutomationBottomSheet(
                     )
                 },
             )
-            ListItem(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .toggleable(
-                        value = caseOpenPopupEnabled,
-                        role = Role.Switch,
-                        onValueChange = onCaseOpenPopupChange,
-                    ),
-                headlineContent = { Text("Case-open popup sheet") },
-                supportingContent = {
-                    Text(
-                        if (hasOverlayPermission) {
-                            "Floating overlay active on homescreen"
-                        } else {
-                            "Sideloaded on Android 15+? Step 1: Open App Info → tap ⋮ (top right) → Allow restricted settings. Step 2: Allow display over other apps."
-                        },
-                    )
-                },
-                trailingContent = {
-                    Switch(
-                        checked = caseOpenPopupEnabled,
-                        onCheckedChange = null,
-                    )
-                },
-            )
-            if (caseOpenPopupEnabled && !hasOverlayPermission) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenAppInfo,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Open App Info")
-                    }
-                    FilledTonalButton(
-                        onClick = onOpenOverlaySettings,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Allow overlay")
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun openAppInfoSettings(context: Context) {
-    runCatching {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                "package:${context.packageName}".toUri(),
-            ),
-        )
-    }
-}
-
-private fun openOverlayPermissionSettings(context: Context) {
-    runCatching {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                "package:${context.packageName}".toUri(),
-            ),
-        )
-    }.onFailure {
-        runCatching {
-            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
         }
     }
 }

@@ -9,8 +9,8 @@
         android:name="android.software.companion_device_setup"
         android:required="false" />
 
-    <!-- Strict least-privilege: Bluetooth + Companion presence/foreground service + optional notification/overlay.
-         NO INTERNET, NO LOCATION, NO TELEPHONY permissions. -->
+    <!-- Strict least-privilege: Bluetooth + Companion presence/foreground service.
+         NO INTERNET, NO LOCATION, NO TELEPHONY, NO NOTIFICATIONS, NO OVERLAY permissions. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -18,8 +18,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:name=".PixelPodsApp"
@@ -42,13 +40,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".ui.CaseOpenSheetActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.PixelPods.Translucent" />
 
         <service
             android:name=".bluetooth.PixelPodsService"

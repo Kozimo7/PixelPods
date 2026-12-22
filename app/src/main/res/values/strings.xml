@@ -2,12 +2,8 @@
 <resources>
     <string name="app_name">PixelPods</string>
     <string name="qs_tile_label">AirPods Mode</string>
-    <string name="notification_channel_name">AirPods Connection Status</string>
-    <string name="notification_channel_desc">Shows live AirPods battery and active noise control mode while connected.</string>
-    <string name="alert_channel_name">Low Battery Alerts</string>
-    <string name="alert_channel_desc">Alerts once when an earbud or charging case drops to 15%.</string>
-    <string name="case_open_channel_name">Case Open Sheet</string>
-    <string name="case_open_channel_desc">Fallback popup notification when opening your AirPods case without overlay permission.</string>
+    <string name="notification_channel_name">AirPods background link</string>
+    <string name="notification_channel_description">Keeps your AirPods connection and equalizer active.</string>
     <string name="widget_description">Live Left, Right, and Case battery with instant Noise Control switching.</string>
     <string name="widget_label_left">Left</string>
     <string name="widget_label_right">Right</string>

@@ -14,7 +14,6 @@ data class EarAutomationState(
 data class LidAutomationState(
     val lastLidOpen: Boolean? = null,
     val lastAutoConnectAtMs: Long = Long.MIN_VALUE,
-    val lastPopupAtMs: Long = Long.MIN_VALUE,
 )
 
 sealed interface AutomationEffect {
@@ -31,17 +30,15 @@ data class EarAutomationResult(
 data class LidAutomationResult(
     val state: LidAutomationState,
     val effect: AutomationEffect.AutoConnectAudio? = null,
-    val showPopup: Boolean = false,
 )
 
 /**
  * Deterministic, pure-Kotlin automation rules for in-ear auto-pause/resume (with configurable
- * grace window), BLE lid-open auto-connect, and case-open popup triggers.
+ * grace window) and BLE lid-open auto-connect.
  */
 object AutomationEngine {
     const val EAR_DEBOUNCE_MS = 350L
     const val LID_AUTOCONNECT_COOLDOWN_MS = 10_000L
-    const val LID_POPUP_COOLDOWN_MS = 10_000L
 
     fun onEarPlacementChanged(
         state: EarAutomationState,
@@ -128,23 +125,6 @@ object AutomationEngine {
     fun onDisconnected(state: LidAutomationState): LidAutomationState =
         state.copy(lastLidOpen = null)
 
-    fun onAclConnectedForPopup(
-        state: LidAutomationState,
-        prefs: PodsPreferences,
-        nowMs: Long,
-    ): LidAutomationResult {
-        val popupCooldownOk = state.lastPopupAtMs == Long.MIN_VALUE ||
-            (nowMs - state.lastPopupAtMs) >= LID_POPUP_COOLDOWN_MS
-        val shouldShowPopup = prefs.caseOpenPopupEnabled && popupCooldownOk
-        return LidAutomationResult(
-            state = state.copy(
-                lastPopupAtMs = if (shouldShowPopup) nowMs else state.lastPopupAtMs,
-            ),
-            effect = null,
-            showPopup = shouldShowPopup,
-        )
-    }
-
     fun onBleLidState(
         state: LidAutomationState,
         lidState: CaseLidState,
@@ -168,8 +148,6 @@ object AutomationEngine {
         val risingEdge = (state.lastLidOpen == false || state.lastLidOpen == null) && isOpen
         val connectCooldownOk = state.lastAutoConnectAtMs == Long.MIN_VALUE ||
             (nowMs - state.lastAutoConnectAtMs) >= LID_AUTOCONNECT_COOLDOWN_MS
-        val popupCooldownOk = state.lastPopupAtMs == Long.MIN_VALUE ||
-            (nowMs - state.lastPopupAtMs) >= LID_POPUP_COOLDOWN_MS
 
         val shouldConnect = risingEdge &&
             prefs.autoConnectOnLidOpen &&
@@ -177,18 +155,12 @@ object AutomationEngine {
             !address.isNullOrBlank() &&
             connectCooldownOk
 
-        val shouldShowPopup = risingEdge &&
-            prefs.caseOpenPopupEnabled &&
-            popupCooldownOk
-
         return LidAutomationResult(
             state = state.copy(
                 lastLidOpen = isOpen,
                 lastAutoConnectAtMs = if (shouldConnect) nowMs else state.lastAutoConnectAtMs,
-                lastPopupAtMs = if (shouldShowPopup) nowMs else state.lastPopupAtMs,
             ),
             effect = if (shouldConnect) AutomationEffect.AutoConnectAudio(address!!) else null,
-            showPopup = shouldShowPopup,
         )
     }
 

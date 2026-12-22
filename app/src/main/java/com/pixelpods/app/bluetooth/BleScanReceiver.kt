@@ -5,15 +5,13 @@ import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.PowerManager
 import com.pixelpods.app.PixelPodsApp
 import com.pixelpods.app.protocol.BleContinuityParser
-import com.pixelpods.app.ui.CaseOpenOverlayController
 
 /**
  * Receives hardware-offloaded BLE scan matches from [BleContinuityScanner.startPendingIntentScan]
- * when [PixelPodsService] is stopped, allowing instant case-open popups and auto-connect with
- * zero persistent foreground service when AirPods are disconnected.
+ * when [PixelPodsService] is stopped, allowing automatic AirPods connection on case-lid open with
+ * zero persistent foreground service, zero popups, and zero notifications.
  */
 class BleScanReceiver : BroadcastReceiver() {
 
@@ -34,18 +32,12 @@ class BleScanReceiver : BroadcastReceiver() {
         if (results.isEmpty()) return
 
         val repo = (appContext as? PixelPodsApp)?.repository ?: return
-        val isInteractive = appContext.getSystemService(PowerManager::class.java)?.isInteractive ?: true
-        if (!isInteractive &&
-            !repo.isAppForeground.value &&
-            !repo.uiState.value.preferences.autoConnectOnLidOpen
-        ) {
+        val state = repo.uiState.value
+        if (!state.preferences.autoConnectOnLidOpen || state.telemetry.isAapConnected) {
             return
         }
 
-        var popupTriggered = false
         var autoConnectTriggered = false
-        var closePopupTriggered = false
-
         for (result in results) {
             val data = result.scanRecord
                 ?.getManufacturerSpecificData(BleContinuityParser.APPLE_MANUFACTURER_ID)
@@ -58,39 +50,13 @@ class BleScanReceiver : BroadcastReceiver() {
                 )
             }.getOrNull() ?: continue
 
-            if (outcome.autoConnectTriggered) autoConnectTriggered = true
-            if (outcome.closePopupTriggered) {
-                closePopupTriggered = true
-                popupTriggered = false
-            }
-            if (outcome.popupTriggered) {
-                popupTriggered = true
-                closePopupTriggered = false
+            if (outcome.autoConnectTriggered) {
+                autoConnectTriggered = true
             }
         }
 
-        val serviceRunning = PixelPodsService.isRunning
-
-        if (autoConnectTriggered) {
+        if (autoConnectTriggered && !repo.uiState.value.telemetry.isAapConnected) {
             runCatching { PixelPodsService.startIfPermitted(appContext) }
-        }
-
-        if (closePopupTriggered && !serviceRunning) {
-            runCatching { CaseOpenOverlayController.dismiss() }
-            runCatching { PixelPodsService.cancelCaseOpenNotification(appContext) }
-        }
-
-        if (popupTriggered && !serviceRunning) {
-            if (!isInteractive && !repo.isAppForeground.value) return
-
-            val overlayShown = runCatching {
-                CaseOpenOverlayController.show(appContext, repo)
-            }.getOrDefault(false)
-            if (!overlayShown) {
-                runCatching {
-                    PixelPodsService.showCaseOpenFallbackNotification(appContext, repo.uiState.value)
-                }
-            }
         }
     }
 

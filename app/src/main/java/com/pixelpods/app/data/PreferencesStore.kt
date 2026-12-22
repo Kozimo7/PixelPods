@@ -30,8 +30,6 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
             prefs.getInt(KEY_AUTO_RESUME_GRACE, AutoResumeGrace.SEC_60.seconds),
         ),
         autoConnectOnLidOpen = prefs.getBoolean(KEY_AUTO_CONNECT_LID, true),
-        lowBatteryAlertsEnabled = prefs.getBoolean(KEY_LOW_BATTERY_ALERTS, true),
-        caseOpenPopupEnabled = prefs.getBoolean(KEY_CASE_OPEN_POPUP, true),
         swapLeftRightTelemetry = prefs.getBoolean(KEY_SWAP_LR, false),
     )
 
@@ -43,8 +41,6 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
             putBoolean(KEY_AUTO_PAUSE, prefs.autoPauseEnabled)
             putInt(KEY_AUTO_RESUME_GRACE, prefs.autoResumeGrace.seconds)
             putBoolean(KEY_AUTO_CONNECT_LID, prefs.autoConnectOnLidOpen)
-            putBoolean(KEY_LOW_BATTERY_ALERTS, prefs.lowBatteryAlertsEnabled)
-            putBoolean(KEY_CASE_OPEN_POPUP, prefs.caseOpenPopupEnabled)
             putBoolean(KEY_SWAP_LR, prefs.swapLeftRightTelemetry)
         }
     }
@@ -122,8 +118,6 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
         const val KEY_AUTO_PAUSE = "auto_pause"
         const val KEY_AUTO_RESUME_GRACE = "auto_resume_grace_seconds"
         const val KEY_AUTO_CONNECT_LID = "auto_connect_lid"
-        const val KEY_LOW_BATTERY_ALERTS = "low_battery_alerts"
-        const val KEY_CASE_OPEN_POPUP = "case_open_popup"
         const val KEY_SWAP_LR = "swap_left_right_telemetry"
         const val KEY_PROXIMITY_IRK = "proximity_irk_hex"
         const val KEY_PROXIMITY_ENC = "proximity_enc_hex"

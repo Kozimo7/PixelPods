@@ -23,7 +23,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -68,7 +67,6 @@ fun AudioDeviceScreen(
     onAction: (PodsAction) -> Unit,
 ) {
     val telemetry = uiState.telemetry
-    val prefs = uiState.preferences
     val capabilities = telemetry.model.capabilities
     val snackbarHostState = remember { SnackbarHostState() }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -188,57 +186,29 @@ fun AudioDeviceScreen(
                 }
             }
 
-            item(key = "case_and_alerts") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column {
-                        if (capabilities.supportsCaseSounds) {
-                            ListItem(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                                    .toggleable(
-                                        value = telemetry.caseSoundsEnabled,
-                                        enabled = telemetry.isAapConnected,
-                                        role = Role.Switch,
-                                        onValueChange = { onAction(PodsAction.SetCaseSounds(it)) },
-                                    ),
-                                headlineContent = { Text("Charging Case Sounds") },
-                                supportingContent = {
-                                    Text("Play chimes for charging, low battery, and pairing")
-                                },
-                                trailingContent = {
-                                    Switch(
-                                        checked = telemetry.caseSoundsEnabled,
-                                        enabled = telemetry.isAapConnected,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                        }
+            if (capabilities.supportsCaseSounds) {
+                item(key = "case_sounds") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
                         ListItem(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                .clip(RoundedCornerShape(24.dp))
                                 .toggleable(
-                                    value = prefs.lowBatteryAlertsEnabled,
+                                    value = telemetry.caseSoundsEnabled,
+                                    enabled = telemetry.isAapConnected,
                                     role = Role.Switch,
-                                    onValueChange = { onAction(PodsAction.SetLowBatteryAlerts(it)) },
+                                    onValueChange = { onAction(PodsAction.SetCaseSounds(it)) },
                                 ),
-                            headlineContent = { Text("Low-Battery Alerts") },
+                            headlineContent = { Text("Charging Case Sounds") },
                             supportingContent = {
-                                Text("Notify once when a bud or case drops to 15%")
+                                Text("Play chimes for charging, low battery, and pairing")
                             },
                             trailingContent = {
                                 Switch(
-                                    checked = prefs.lowBatteryAlertsEnabled,
+                                    checked = telemetry.caseSoundsEnabled,
+                                    enabled = telemetry.isAapConnected,
                                     onCheckedChange = null,
                                 )
                             },

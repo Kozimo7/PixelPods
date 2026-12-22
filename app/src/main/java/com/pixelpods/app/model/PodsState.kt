@@ -105,12 +105,6 @@ enum class FindBudsTarget(val label: String) {
     BOTH("Both"),
 }
 
-enum class BatteryComponent(val label: String) {
-    LEFT("Left AirPod"),
-    RIGHT("Right AirPod"),
-    CASE("Charging Case"),
-}
-
 data class BatteryReading(
     val level: Int? = null,
     val isCharging: Boolean = false,
@@ -229,8 +223,6 @@ data class PodsPreferences(
     val autoPauseEnabled: Boolean = true,
     val autoResumeGrace: AutoResumeGrace = AutoResumeGrace.SEC_60,
     val autoConnectOnLidOpen: Boolean = true,
-    val lowBatteryAlertsEnabled: Boolean = true,
-    val caseOpenPopupEnabled: Boolean = true,
     val swapLeftRightTelemetry: Boolean = false,
 )
 
@@ -260,7 +252,6 @@ sealed interface PodsAction {
     data class SetAutoPause(val enabled: Boolean) : PodsAction
     data class SetAutoResumeGrace(val grace: AutoResumeGrace) : PodsAction
     data class SetAutoConnectOnLidOpen(val enabled: Boolean) : PodsAction
-    data class SetCaseOpenPopup(val enabled: Boolean) : PodsAction
     data class SetPressHoldModes(val modes: Set<ListeningMode>) : PodsAction
     data class SetSwipeVolume(val enabled: Boolean) : PodsAction
     data class SetPressSpeed(val speed: PressSpeed) : PodsAction
@@ -269,7 +260,6 @@ sealed interface PodsAction {
     data class SetMicMode(val mode: MicMode) : PodsAction
     data class SetToneVolume(val level: Int) : PodsAction
     data class SetCaseSounds(val enabled: Boolean) : PodsAction
-    data class SetLowBatteryAlerts(val enabled: Boolean) : PodsAction
     data class RenameAirPods(val newName: String) : PodsAction
     data class PlayFindSound(val target: FindBudsTarget) : PodsAction
     data object StopFindSound : PodsAction

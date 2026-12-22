@@ -51,6 +51,8 @@ class ArchitectureInvariantsTest {
             "android.permission.WAKE_LOCK",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.SYSTEM_ALERT_WINDOW",
         )
         forbiddenPermissions.forEach { permission ->
             assertFalse("Manifest must not declare $permission", manifest.contains(permission))

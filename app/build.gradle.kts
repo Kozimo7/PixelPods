@@ -109,6 +109,8 @@ abstract class VerifyMergedManifestTask : DefaultTask() {
             "android.permission.WAKE_LOCK",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.SYSTEM_ALERT_WINDOW",
         )
         val foundForbidden = forbidden.filter { text.contains(it) }
         if (foundForbidden.isNotEmpty()) {

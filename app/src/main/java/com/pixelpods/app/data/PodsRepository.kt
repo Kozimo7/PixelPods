@@ -39,37 +39,28 @@ import com.pixelpods.app.protocol.AapEvent
 import com.pixelpods.app.protocol.AapPackets
 import com.pixelpods.app.protocol.AutomationEffect
 import com.pixelpods.app.protocol.AutomationEngine
-import com.pixelpods.app.protocol.BatteryAlertEngine
-import com.pixelpods.app.protocol.BatteryAlertState
 import com.pixelpods.app.protocol.BleContinuityParser
 import com.pixelpods.app.protocol.BleContinuitySnapshot
 import com.pixelpods.app.protocol.EarAutomationState
 import com.pixelpods.app.protocol.EqEngine
 import com.pixelpods.app.protocol.LidAutomationState
-import com.pixelpods.app.protocol.LowBatteryAlert
 import com.pixelpods.app.protocol.PodsSessionEngine
 import com.pixelpods.app.protocol.ProximityCrypto
 import com.pixelpods.app.protocol.SessionEffect
 import com.pixelpods.app.protocol.SessionInput
-import com.pixelpods.app.ui.CaseOpenOverlayController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
 data class BleScanOutcome(
     val autoConnectTriggered: Boolean = false,
-    val popupTriggered: Boolean = false,
-    val closePopupTriggered: Boolean = false,
 )
 
 class PodsRepository(
@@ -114,15 +105,6 @@ class PodsRepository(
     private val _protocolLog = MutableStateFlow<List<ProtocolLogEntry>>(emptyList())
     val protocolLog: StateFlow<List<ProtocolLogEntry>> = _protocolLog.asStateFlow()
 
-    private val _lowBatteryAlerts = MutableSharedFlow<LowBatteryAlert>(extraBufferCapacity = 16)
-    val lowBatteryAlerts: SharedFlow<LowBatteryAlert> = _lowBatteryAlerts.asSharedFlow()
-
-    private val _caseOpenEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val caseOpenEvents: SharedFlow<Unit> = _caseOpenEvents.asSharedFlow()
-
-    private val _caseCloseEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-    val caseCloseEvents: SharedFlow<Unit> = _caseCloseEvents.asSharedFlow()
-
     private val _isAppForeground = MutableStateFlow(false)
     val isAppForeground: StateFlow<Boolean> = _isAppForeground.asStateFlow()
 
@@ -137,7 +119,6 @@ class PodsRepository(
 
     private var earAutomationState = EarAutomationState()
     private var lidAutomationState = LidAutomationState()
-    private var batteryAlertState = BatteryAlertState()
     private var lidTimeoutJob: Job? = null
     private var lidTimeoutToken: Long = 0L
 
@@ -196,20 +177,6 @@ class PodsRepository(
         if (visible) {
             val snapshot = synchronized(logLock) { logBuffer.toList() }
             _protocolLog.value = snapshot
-        }
-    }
-
-    fun triggerCaseOpenPopupPreview() {
-        appendLog(LogDirection.SYS, "Case-open popup preview triggered")
-        if (PixelPodsService.isRunning) {
-            _caseOpenEvents.tryEmit(Unit)
-        } else {
-            val shown = runCatching {
-                CaseOpenOverlayController.show(context, this)
-            }.getOrDefault(false)
-            if (!shown) {
-                PixelPodsService.showCaseOpenFallbackNotification(context, _uiState.value)
-            }
         }
     }
 
@@ -293,10 +260,6 @@ class PodsRepository(
                 updatePreferences { it.copy(autoConnectOnLidOpen = action.enabled) }
                 syncIdleBleWatchIfServiceStopped()
             }
-            is PodsAction.SetCaseOpenPopup -> {
-                updatePreferences { it.copy(caseOpenPopupEnabled = action.enabled) }
-                syncIdleBleWatchIfServiceStopped()
-            }
             is PodsAction.SetPressHoldModes -> {
                 if (action.modes.size >= 2) {
                     val prev = _uiState.value.telemetry.pressHoldModes
@@ -376,14 +339,6 @@ class PodsRepository(
                     optimisticUpdate = { copy(caseSoundsEnabled = action.enabled) },
                     revertUpdate = { copy(caseSoundsEnabled = prev) },
                 )
-            }
-            is PodsAction.SetLowBatteryAlerts -> {
-                updatePreferences { it.copy(lowBatteryAlertsEnabled = action.enabled) }
-                if (!action.enabled) {
-                    synchronized(stateLock) {
-                        batteryAlertState = BatteryAlertState()
-                    }
-                }
             }
             is PodsAction.RenameAirPods -> {
                 if (!_uiState.value.telemetry.isAapConnected) {
@@ -696,21 +651,6 @@ class PodsRepository(
             appendLog(LogDirection.SYS, "Classic ACL connected for associated AirPods; opening AAP L2CAP")
             aapTransport.connect(address)
         }
-
-        val showPopup = synchronized(stateLock) {
-            val latestPrefs = _uiState.value.preferences
-            val popupResult = AutomationEngine.onAclConnectedForPopup(
-                state = lidAutomationState,
-                prefs = latestPrefs,
-                nowMs = clockMs(),
-            )
-            lidAutomationState = popupResult.state
-            popupResult.showPopup
-        }
-        if (showPopup) {
-            appendLog(LogDirection.SYS, "Case-open popup triggered (Classic ACL)")
-            _caseOpenEvents.tryEmit(Unit)
-        }
     }
 
     fun onAclDisconnected(device: BluetoothDevice?) {
@@ -779,7 +719,6 @@ class PodsRepository(
         val result = synchronized(stateLock) {
             val previousState = _uiState.value
             val previousTelemetry = previousState.telemetry
-            val previousLidState = previousTelemetry.lidState
 
             val isOwnerMatch = isOwnerVerified || (
                 !hasIrk && (
@@ -798,11 +737,6 @@ class PodsRepository(
             if (changed) {
                 _uiState.value = previousState.copy(telemetry = transition.telemetry)
             }
-
-            val alerts = evaluateBatteryAlertsLocked(
-                telemetry = transition.telemetry,
-                enabled = previousState.preferences.lowBatteryAlertsEnabled,
-            )
 
             val lidResult = AutomationEngine.onBleLidState(
                 state = lidAutomationState,
@@ -823,16 +757,10 @@ class PodsRepository(
                     LidTimeoutAction.CANCEL
                 else -> LidTimeoutAction.NONE
             }
-            val closePopupTriggered = isOwnerMatch &&
-                previousLidState == CaseLidState.OPEN &&
-                currentLidState == CaseLidState.CLOSED
 
             BleReductionResult(
                 changed = changed,
-                alerts = alerts,
                 autoConnectEffect = lidResult.effect,
-                popupTriggered = lidResult.showPopup,
-                closePopupTriggered = closePopupTriggered,
                 timeoutAction = timeoutAction,
             )
         }
@@ -846,8 +774,6 @@ class PodsRepository(
             )
         }
 
-        emitBatteryAlerts(result.alerts)
-
         var autoConnectTriggered = false
         result.autoConnectEffect?.let { effect ->
             autoConnectTriggered = true
@@ -857,24 +783,15 @@ class PodsRepository(
                 aapTransport.connect(effect.address)
             }
         }
-        if (result.popupTriggered) {
-            appendLog(LogDirection.SYS, "Case-open popup triggered")
-            _caseOpenEvents.tryEmit(Unit)
-        }
 
         when (result.timeoutAction) {
             LidTimeoutAction.SCHEDULE -> scheduleLidTimeout()
             LidTimeoutAction.CANCEL -> cancelLidTimeout()
             LidTimeoutAction.NONE -> Unit
         }
-        if (result.closePopupTriggered) {
-            _caseCloseEvents.tryEmit(Unit)
-        }
 
         return BleScanOutcome(
             autoConnectTriggered = autoConnectTriggered,
-            popupTriggered = result.popupTriggered,
-            closePopupTriggered = result.closePopupTriggered,
         )
     }
 
@@ -893,8 +810,8 @@ class PodsRepository(
             val timeoutMs = lidOpenTimeoutMs(_uiState.value.telemetry)
             lidTimeoutJob = scope.launch {
                 delay(timeoutMs)
-                val shouldEmitClose = synchronized(stateLock) {
-                    if (lidTimeoutToken != token) return@synchronized false
+                synchronized(stateLock) {
+                    if (lidTimeoutToken != token) return@synchronized
                     val currentState = _uiState.value
                     val transition = PodsSessionEngine.reduce(
                         current = currentState.telemetry,
@@ -910,10 +827,6 @@ class PodsRepository(
                             lidAutomationState = lidAutomationState.copy(lastLidOpen = false)
                         }
                     }
-                    changed
-                }
-                if (shouldEmitClose) {
-                    _caseCloseEvents.tryEmit(Unit)
                 }
             }
         }
@@ -945,7 +858,7 @@ class PodsRepository(
         val state = _uiState.value
         val prefs = state.preferences
         val wantsIdleScan = !state.telemetry.isAapConnected &&
-            (prefs.caseOpenPopupEnabled || prefs.autoConnectOnLidOpen) &&
+            prefs.autoConnectOnLidOpen &&
             BluetoothPermissions.hasScan(context)
 
         if (wantsIdleScan) {
@@ -1076,7 +989,6 @@ class PodsRepository(
             var nextPreferences = currentState.preferences
             var preferencesToPersist: PodsPreferences? = null
             var keysToPersist: Pair<ByteArray?, ByteArray?>? = null
-            var batteryAlerts: List<LowBatteryAlert> = emptyList()
 
             if (input is SessionInput.InboundAapEvent) {
                 when (val event = input.event) {
@@ -1095,13 +1007,6 @@ class PodsRepository(
                             nextPreferences = nextPreferences.copy(oneBudAncEnabled = event.enabled)
                             preferencesToPersist = nextPreferences
                         }
-                    }
-
-                    is AapEvent.BatteryUpdate -> {
-                        batteryAlerts = evaluateBatteryAlertsLocked(
-                            telemetry = transition.telemetry,
-                            enabled = nextPreferences.lowBatteryAlertsEnabled,
-                        )
                     }
 
                     else -> Unit
@@ -1131,7 +1036,6 @@ class PodsRepository(
                 effects = transition.effects,
                 preferencesToPersist = preferencesToPersist,
                 keysToPersist = keysToPersist,
-                batteryAlerts = batteryAlerts,
                 lidClosedByAap = lidClosedByAap,
                 aapConnectionChanged = aapConnectionChanged,
             )
@@ -1142,10 +1046,8 @@ class PodsRepository(
             preferencesStore.saveProximityKeys(irk, encKey)
             appendLog(LogDirection.SYS, "Saved proximity keys (redacted)")
         }
-        emitBatteryAlerts(reduced.batteryAlerts)
         if (reduced.lidClosedByAap) {
             cancelLidTimeout()
-            _caseCloseEvents.tryEmit(Unit)
         }
         if (reduced.aapConnectionChanged) {
             syncEqualizer()
@@ -1211,28 +1113,6 @@ class PodsRepository(
             }
         }
         return reduced.changed
-    }
-
-    private fun evaluateBatteryAlertsLocked(
-        telemetry: PodsTelemetry,
-        enabled: Boolean,
-    ): List<LowBatteryAlert> {
-        val result = BatteryAlertEngine.evaluate(
-            state = batteryAlertState,
-            left = telemetry.leftBattery,
-            right = telemetry.rightBattery,
-            case = telemetry.caseBattery,
-            enabled = enabled,
-        )
-        batteryAlertState = result.state
-        return result.alerts
-    }
-
-    private fun emitBatteryAlerts(alerts: List<LowBatteryAlert>) {
-        alerts.forEach { alert ->
-            appendLog(LogDirection.SYS, "Low battery alert: ${alert.component.label} (${alert.level}%)")
-            _lowBatteryAlerts.tryEmit(alert)
-        }
     }
 
     private fun sendHandshakeSequence() {
@@ -1336,10 +1216,7 @@ class PodsRepository(
 
     private data class BleReductionResult(
         val changed: Boolean,
-        val alerts: List<LowBatteryAlert>,
         val autoConnectEffect: AutomationEffect.AutoConnectAudio?,
-        val popupTriggered: Boolean,
-        val closePopupTriggered: Boolean,
         val timeoutAction: LidTimeoutAction,
     )
 
@@ -1349,7 +1226,6 @@ class PodsRepository(
         val effects: List<SessionEffect>,
         val preferencesToPersist: PodsPreferences?,
         val keysToPersist: Pair<ByteArray?, ByteArray?>?,
-        val batteryAlerts: List<LowBatteryAlert>,
         val lidClosedByAap: Boolean,
         val aapConnectionChanged: Boolean,
     )

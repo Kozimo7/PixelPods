@@ -207,7 +207,6 @@ class MainActivity : ComponentActivity() {
                                 },
                                 copyableLogs = { repo.copyableLogsText() },
                                 onSetLabVisible = repo::setProtocolLabVisible,
-                                onPreviewPopup = repo::triggerCaseOpenPopupPreview,
                             )
                         }
                     }
@@ -237,9 +236,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestRequiredPermissions() {
-        val permissions = BluetoothPermissions.requiredBluetoothPermissions +
-            BluetoothPermissions.optionalNotificationPermission
-        permissionLauncher.launch(permissions)
+        permissionLauncher.launch(BluetoothPermissions.requiredPermissions())
     }
 
     private fun repository() = (application as PixelPodsApp).repository
