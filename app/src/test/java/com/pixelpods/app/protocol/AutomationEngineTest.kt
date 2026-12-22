@@ -1,6 +1,7 @@
 package com.pixelpods.app.protocol
 
 import com.pixelpods.app.model.AutoResumeGrace
+import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.PodsPreferences
 import org.junit.Assert.assertEquals
@@ -175,20 +176,41 @@ class AutomationEngineTest {
 
         // Closed lid -> no connect
         val closed = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = false, rssi = -50, isAapConnected = false, prefs = defaultPrefs, nowMs = 1_000L,
+            state = lidState,
+            lidState = CaseLidState.CLOSED,
+            isOwnerMatch = true,
+            rssi = -50,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 1_000L,
         )
         lidState = closed.state
         assertNull(closed.effect)
+        assertEquals(false, closed.showPopup)
 
-        // Weak stranger RSSI -> ignored even if open
+        // Weak RSSI -> ignored and does NOT corrupt lastLidOpen
         val weak = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = true, rssi = -82, isAapConnected = false, prefs = defaultPrefs, nowMs = 2_000L,
+            state = lidState,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -82,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 2_000L,
         )
+        lidState = weak.state
         assertNull(weak.effect)
+        assertEquals(false, weak.showPopup)
 
         // Strong rising edge -> connects AND shows case-open popup
         val opened = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 3_000L,
+            state = lidState,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 3_000L,
         )
         lidState = opened.state
         assertEquals(AutomationEffect.AutoConnectAudio("AA:BB:CC:DD:EE:FF"), opened.effect)
@@ -196,22 +218,166 @@ class AutomationEngineTest {
 
         // Close & reopen within 10s cooldown -> suppressed
         lidState = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = false, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 5_000L,
+            state = lidState,
+            lidState = CaseLidState.CLOSED,
+            isOwnerMatch = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 5_000L,
         ).state
         val tooSoon = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 8_000L,
+            state = lidState,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 8_000L,
         )
         assertNull(tooSoon.effect)
         assertEquals(false, tooSoon.showPopup)
 
         // After cooldown with caseOpenPopupEnabled = false -> no popup
         lidState = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = false, rssi = -48, isAapConnected = false, prefs = defaultPrefs, nowMs = 15_000L,
+            state = lidState,
+            lidState = CaseLidState.CLOSED,
+            isOwnerMatch = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 15_000L,
         ).state
         val noPopupPrefs = defaultPrefs.copy(caseOpenPopupEnabled = false)
         val silentOpen = AutomationEngine.onBleLidState(
-            lidState, isLidOpen = true, rssi = -48, isAapConnected = false, prefs = noPopupPrefs, nowMs = 20_000L,
+            state = lidState,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = noPopupPrefs,
+            nowMs = 20_000L,
         )
         assertEquals(false, silentOpen.showPopup)
+    }
+
+    @Test
+    fun strangerGuardAndUnknownLidStateNeverTriggerOrCorruptState() {
+        val initial = LidAutomationState(lastLidOpen = false)
+
+        // Stranger open case -> completely ignored
+        val stranger = AutomationEngine.onBleLidState(
+            state = initial,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = false,
+            rssi = -40,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 5_000L,
+        )
+        assertEquals(initial, stranger.state)
+        assertNull(stranger.effect)
+        assertEquals(false, stranger.showPopup)
+
+        // Ambiguous UNKNOWN lid (stale out-of-case frame) -> unchanged state, no trigger
+        val unknown = AutomationEngine.onBleLidState(
+            state = initial,
+            lidState = CaseLidState.UNKNOWN,
+            isOwnerMatch = true,
+            rssi = -40,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 6_000L,
+        )
+        assertEquals(initial, unknown.state)
+        assertNull(unknown.effect)
+        assertEquals(false, unknown.showPopup)
+    }
+
+    @Test
+    fun lidDisconnectResetsEdgeWithoutClearingCooldownAndAclPopupDeduplicatesWithBle() {
+        // Classic ACL connects first on case open -> shows popup
+        val acl = AutomationEngine.onAclConnectedForPopup(
+            state = LidAutomationState(),
+            prefs = defaultPrefs,
+            nowMs = 10_000L,
+        )
+        assertEquals(true, acl.showPopup)
+        assertNull(acl.effect)
+
+        // BLE OPEN arrives 200ms later -> popup suppressed by shared cooldown (no double popup!)
+        val bleAfterAcl = AutomationEngine.onBleLidState(
+            state = acl.state,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -45,
+            isAapConnected = true,
+            prefs = defaultPrefs,
+            nowMs = 10_200L,
+        )
+        assertEquals(false, bleAfterAcl.showPopup)
+        assertEquals(true, bleAfterAcl.state.lastLidOpen)
+
+        // Disconnect resets lastLidOpen to null while preserving cooldown timestamps
+        val afterDisconnect = AutomationEngine.onDisconnected(bleAfterAcl.state)
+        assertNull(afterDisconnect.lastLidOpen)
+        assertEquals(10_000L, afterDisconnect.lastPopupAtMs)
+
+        // Reopen within cooldown still respects preserved cooldown
+        val tooSoonAfterDisconnect = AutomationEngine.onBleLidState(
+            state = afterDisconnect,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -45,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 15_000L,
+        )
+        assertEquals(false, tooSoonAfterDisconnect.showPopup)
+
+        // Disconnect again, then reopen after cooldown -> fresh rising edge triggers popup!
+        val readyAgain = AutomationEngine.onDisconnected(tooSoonAfterDisconnect.state)
+        val freshOpen = AutomationEngine.onBleLidState(
+            state = readyAgain,
+            lidState = CaseLidState.OPEN,
+            isOwnerMatch = true,
+            rssi = -45,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 25_000L,
+        )
+        assertEquals(true, freshOpen.showPopup)
+        assertEquals(AutomationEffect.AutoConnectAudio("AA:BB:CC:DD:EE:FF"), freshOpen.effect)
+
+        // Classic ACL right after BLE open -> suppressed by shared cooldown
+        val aclAfterBle = AutomationEngine.onAclConnectedForPopup(
+            state = freshOpen.state,
+            prefs = defaultPrefs,
+            nowMs = 25_300L,
+        )
+        assertEquals(false, aclAfterBle.showPopup)
+
+        // Disabled caseOpenPopupEnabled blocks ACL popup
+        val disabledAcl = AutomationEngine.onAclConnectedForPopup(
+            state = LidAutomationState(),
+            prefs = defaultPrefs.copy(caseOpenPopupEnabled = false),
+            nowMs = 40_000L,
+        )
+        assertEquals(false, disabledAcl.showPopup)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun deprecatedBooleanOverloadRemainsCompatible() {
+        val opened = AutomationEngine.onBleLidState(
+            state = LidAutomationState(),
+            isLidOpen = true,
+            rssi = -48,
+            isAapConnected = false,
+            prefs = defaultPrefs,
+            nowMs = 3_000L,
+        )
+        assertEquals(true, opened.showPopup)
+        assertEquals(AutomationEffect.AutoConnectAudio("AA:BB:CC:DD:EE:FF"), opened.effect)
     }
 }

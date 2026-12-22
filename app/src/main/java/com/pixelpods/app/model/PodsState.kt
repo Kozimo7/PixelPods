@@ -19,9 +19,17 @@ enum class EarPlacement(val label: String) {
     UNKNOWN("Unknown"),
 }
 
+enum class CaseLidState(val label: String) {
+    OPEN("Lid open"),
+    CLOSED("Closed"),
+    NOT_IN_CASE("Empty"),
+    UNKNOWN("--"),
+}
+
 enum class TelemetrySource(val label: String) {
     NONE("No telemetry"),
     BLE_COARSE("BLE 10%"),
+    BLE_EXACT("BLE 1%"),
     AAP_EXACT("AAP 1%"),
 }
 
@@ -162,7 +170,9 @@ data class PodsTelemetry(
     val leftPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val rightPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val isPrimaryLeft: Boolean = true,
-    val isLidOpen: Boolean = false,
+    val lidState: CaseLidState = CaseLidState.UNKNOWN,
+    val hasProximityKeys: Boolean = false,
+    val isOwnerBleVerified: Boolean = false,
     val listeningMode: ListeningMode = ListeningMode.OFF,
     val adaptiveNoiseLevel: Int = 50,
     val oneBudAncEnabled: Boolean = true,
@@ -185,6 +195,9 @@ data class PodsTelemetry(
     val activeFindSoundTarget: FindBudsTarget? = null,
     val findSoundNotice: String? = null,
 ) {
+    val isLidOpen: Boolean
+        get() = lidState == CaseLidState.OPEN
+
     val isAapConnected: Boolean
         get() = status == ConnectionStatus.CONNECTED_AAP
 
@@ -193,6 +206,7 @@ data class PodsTelemetry(
             val sources = listOf(leftBattery.source, rightBattery.source, caseBattery.source)
             return when {
                 TelemetrySource.AAP_EXACT in sources -> TelemetrySource.AAP_EXACT
+                TelemetrySource.BLE_EXACT in sources -> TelemetrySource.BLE_EXACT
                 TelemetrySource.BLE_COARSE in sources -> TelemetrySource.BLE_COARSE
                 else -> TelemetrySource.NONE
             }

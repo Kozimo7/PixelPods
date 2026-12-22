@@ -45,9 +45,27 @@ sealed interface AapEvent {
         data class AdaptiveNoiseLevel(val level: Int) : ControlSettingUpdate
         data class CaseSoundsUpdate(val enabled: Boolean) : ControlSettingUpdate
         data class LoudSoundReduction(val enabled: Boolean) : ControlSettingUpdate
+        data class AllowOffUpdate(val enabled: Boolean) : ControlSettingUpdate
     }
 
     data class MetadataUpdate(val strings: List<String>) : AapEvent
+
+    data class ProximityKeysUpdate(
+        val irk: ByteArray?,
+        val encKey: ByteArray?,
+    ) : AapEvent {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ProximityKeysUpdate) return false
+            return irk.contentEquals(other.irk) && encKey.contentEquals(other.encKey)
+        }
+
+        override fun hashCode(): Int {
+            var result = irk?.contentHashCode() ?: 0
+            result = 31 * result + (encKey?.contentHashCode() ?: 0)
+            return result
+        }
+    }
 
     data class RawUnknown(val hex: String) : AapEvent
 
@@ -94,8 +112,19 @@ sealed interface AapEvent {
             "Case Sounds=$enabled"
         is ControlSettingUpdate.LoudSoundReduction ->
             "Loud Sound Reduction=$enabled"
+        is ControlSettingUpdate.AllowOffUpdate ->
+            "Allow Off=$enabled"
         is MetadataUpdate ->
             "Metadata (${strings.joinToString(", ")})"
+        is ProximityKeysUpdate -> buildString {
+            append("Proximity Keys (")
+            val labels = buildList {
+                if (irk != null) add("IRK")
+                if (encKey != null) add("ENC")
+            }
+            append(if (labels.isEmpty()) "none" else labels.joinToString("+"))
+            append(')')
+        }
         is RawUnknown -> "Unknown frame"
     }
 }
@@ -116,6 +145,11 @@ object AapPackets {
     private const val OPCODE_PRIMARY_POD = 0x08
     private const val OPCODE_CONTROL = 0x09
     private const val OPCODE_METADATA = 0x1D
+    private const val OPCODE_PROXIMITY_KEYS = 0x31
+
+    private const val PROXIMITY_KEY_TYPE_IRK = 0x01
+    private const val PROXIMITY_KEY_TYPE_ENC = 0x04
+    private const val PROXIMITY_KEY_LENGTH = 16
 
     private const val SUB_MIC_MODE = 0x01
     private const val SUB_LISTENING_MODE = 0x0D
@@ -144,6 +178,7 @@ object AapPackets {
 
     private const val BATTERY_STATUS_CHARGING = 0x01
     private const val BATTERY_STATUS_DISCONNECTED = 0x04
+    private const val BATTERY_STATUS_CHARGING_OPTIMIZED = 0x05
 
     fun handshake(): ByteArray = byteArrayOf(
         0x00, 0x00, 0x04, 0x00,
@@ -163,6 +198,11 @@ object AapPackets {
         0x04, 0x00, 0x04, 0x00,
         0x0F, 0x00, 0xFF.toByte(), 0xFF.toByte(),
         0xFF.toByte(), 0xFF.toByte(),
+    )
+
+    fun requestProximityKeys(): ByteArray = byteArrayOf(
+        0x04, 0x00, 0x04, 0x00,
+        0x30, 0x00, 0x05, 0x00,
     )
 
     fun setMicMode(mode: MicMode): ByteArray =
@@ -189,8 +229,10 @@ object AapPackets {
     fun setOneBudAnc(enabled: Boolean): ByteArray =
         controlCommand(SUB_ONE_BUD_ANC, toggleByte(enabled))
 
-    fun setToneVolume(level: Int): ByteArray =
-        controlCommand(SUB_TONE_VOLUME, level.coerceIn(MIN_TONE_VOLUME, 100).toByte())
+    fun setToneVolume(level: Int): ByteArray {
+        val clamped = level.coerceIn(MIN_TONE_VOLUME, 100).toByte()
+        return controlCommand(SUB_TONE_VOLUME, clamped, clamped)
+    }
 
     fun setCallControls(muteAction: CallPressAction, endAction: CallPressAction): ByteArray =
         controlCommand(SUB_CALL_CONTROLS, muteAction.aapByte, endAction.aapByte)
@@ -260,6 +302,7 @@ object AapPackets {
             OPCODE_PRIMARY_POD -> parsePrimaryPod(frame)
             OPCODE_CONTROL -> parseControlSetting(frame)
             OPCODE_METADATA -> parseMetadata(frame)
+            OPCODE_PROXIMITY_KEYS -> parseProximityKeys(frame)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
@@ -281,10 +324,15 @@ object AapPackets {
             val rawLevel = frame[offset + 2].toInt() and 0xFF
             val rawStatus = frame[offset + 3].toInt() and 0xFF
 
-            val disconnected = rawStatus == BATTERY_STATUS_DISCONNECTED || rawLevel > 100
+            val unavailable = rawLevel > 100 ||
+                (rawStatus == BATTERY_STATUS_DISCONNECTED && rawLevel == 0)
+            val isCharging = !unavailable && (
+                rawStatus == BATTERY_STATUS_CHARGING ||
+                    rawStatus == BATTERY_STATUS_CHARGING_OPTIMIZED
+                )
             val reading = BatteryReading(
-                level = if (disconnected) null else rawLevel,
-                isCharging = !disconnected && rawStatus == BATTERY_STATUS_CHARGING,
+                level = if (unavailable) null else rawLevel,
+                isCharging = isCharging,
                 source = TelemetrySource.AAP_EXACT,
             )
 
@@ -296,6 +344,36 @@ object AapPackets {
         }
 
         return AapEvent.BatteryUpdate(left = left, right = right, case = case)
+    }
+
+    private fun parseProximityKeys(frame: ByteArray): AapEvent {
+        if (frame.size < 7) return AapEvent.RawUnknown(toHexString(frame))
+        val keyCount = frame[6].toInt() and 0xFF
+        var offset = 7
+        var irk: ByteArray? = null
+        var encKey: ByteArray? = null
+
+        for (i in 0 until keyCount) {
+            if (offset + 4 > frame.size) break
+            val keyType = (frame[offset].toInt() and 0xFF) or
+                ((frame[offset + 1].toInt() and 0xFF) shl 8)
+            val keyLen = (frame[offset + 2].toInt() and 0xFF) or
+                ((frame[offset + 3].toInt() and 0xFF) shl 8)
+            offset += 4
+            if (keyLen < 0 || offset + keyLen > frame.size) break
+            val keyBytes = frame.copyOfRange(offset, offset + keyLen)
+            offset += keyLen
+
+            when {
+                keyType == PROXIMITY_KEY_TYPE_IRK && keyLen == PROXIMITY_KEY_LENGTH -> irk = keyBytes
+                keyType == PROXIMITY_KEY_TYPE_ENC && keyLen == PROXIMITY_KEY_LENGTH -> encKey = keyBytes
+            }
+        }
+
+        if (irk == null && encKey == null) {
+            return AapEvent.RawUnknown(toHexString(frame))
+        }
+        return AapEvent.ProximityKeysUpdate(irk = irk, encKey = encKey)
     }
 
     private fun parseEarDetection(frame: ByteArray): AapEvent {
@@ -365,7 +443,11 @@ object AapPackets {
             )
             SUB_CALL_CONTROLS -> {
                 if (frame.size < 9) return AapEvent.RawUnknown(toHexString(frame))
-                val mute = CallPressAction.fromAapByte(data1) ?: return AapEvent.RawUnknown(toHexString(frame))
+                val mute = if (data1Int == 0x00) {
+                    CallPressAction.SINGLE_PRESS
+                } else {
+                    CallPressAction.fromAapByte(data1) ?: return AapEvent.RawUnknown(toHexString(frame))
+                }
                 val end = CallPressAction.fromAapByte(frame[8]) ?: return AapEvent.RawUnknown(toHexString(frame))
                 AapEvent.ControlSettingUpdate.CallControlsUpdate(muteAction = mute, endAction = end)
             }
@@ -375,6 +457,7 @@ object AapPackets {
             SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = data1Int.coerceIn(0, 100))
             SUB_CASE_SOUNDS -> AapEvent.ControlSettingUpdate.CaseSoundsUpdate(enabled = data1Int == 0x01)
             SUB_HEARING_ASSIST -> AapEvent.ControlSettingUpdate.LoudSoundReduction(enabled = data1Int == 0x01)
+            SUB_ALLOW_OFF -> AapEvent.ControlSettingUpdate.AllowOffUpdate(enabled = data1Int == 0x01)
             else -> AapEvent.RawUnknown(toHexString(frame))
         }
     }
