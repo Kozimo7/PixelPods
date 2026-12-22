@@ -407,4 +407,170 @@ object PixelPodsIcons {
             }
         }
     }
+
+    val Equalizer: ImageVector by lazy {
+        icon("Equalizer") {
+            strokePath {
+                // Left vertical slider + knob at y=15
+                moveTo(6f, 4f)
+                verticalLineTo(13f)
+                moveTo(6f, 17f)
+                verticalLineTo(20f)
+                moveTo(6f, 13f)
+                arcTo(2f, 2f, 0f, false, false, 4f, 15f)
+                arcTo(2f, 2f, 0f, false, false, 6f, 17f)
+                arcTo(2f, 2f, 0f, false, false, 8f, 15f)
+                arcTo(2f, 2f, 0f, false, false, 6f, 13f)
+                close()
+
+                // Center vertical slider + knob at y=9
+                moveTo(12f, 4f)
+                verticalLineTo(7f)
+                moveTo(12f, 11f)
+                verticalLineTo(20f)
+                moveTo(12f, 7f)
+                arcTo(2f, 2f, 0f, false, false, 10f, 9f)
+                arcTo(2f, 2f, 0f, false, false, 12f, 11f)
+                arcTo(2f, 2f, 0f, false, false, 14f, 9f)
+                arcTo(2f, 2f, 0f, false, false, 12f, 7f)
+                close()
+
+                // Right vertical slider + knob at y=14
+                moveTo(18f, 4f)
+                verticalLineTo(12f)
+                moveTo(18f, 16f)
+                verticalLineTo(20f)
+                moveTo(18f, 12f)
+                arcTo(2f, 2f, 0f, false, false, 16f, 14f)
+                arcTo(2f, 2f, 0f, false, false, 18f, 16f)
+                arcTo(2f, 2f, 0f, false, false, 20f, 14f)
+                arcTo(2f, 2f, 0f, false, false, 18f, 12f)
+                close()
+            }
+        }
+    }
+
+    val Headphones: ImageVector by lazy {
+        icon("Headphones") {
+            strokePath {
+                // Left AirPod silhouette
+                moveTo(7f, 5f)
+                curveTo(4.6f, 5f, 3.2f, 6.6f, 3.2f, 8.8f)
+                curveTo(3.2f, 10.9f, 4.6f, 12.3f, 6.8f, 12.3f)
+                horizontalLineTo(8f)
+                verticalLineTo(18.5f)
+                curveTo(8f, 19.3f, 8.6f, 19.8f, 9.3f, 19.8f)
+                curveTo(10f, 19.8f, 10.5f, 19.3f, 10.5f, 18.5f)
+                verticalLineTo(8.8f)
+                curveTo(10.5f, 6.5f, 9.1f, 5f, 7f, 5f)
+                close()
+
+                // Right AirPod silhouette
+                moveTo(17f, 5f)
+                curveTo(19.4f, 5f, 20.8f, 6.6f, 20.8f, 8.8f)
+                curveTo(20.8f, 10.9f, 19.4f, 12.3f, 17.2f, 12.3f)
+                horizontalLineTo(16f)
+                verticalLineTo(18.5f)
+                curveTo(16f, 19.3f, 15.4f, 19.8f, 14.7f, 19.8f)
+                curveTo(14f, 19.8f, 13.5f, 19.3f, 13.5f, 18.5f)
+                verticalLineTo(8.8f)
+                curveTo(13.5f, 6.5f, 14.9f, 5f, 17f, 5f)
+                close()
+            }
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        icon("Add") {
+            strokePath(strokeWidth = 2f) {
+                moveTo(12f, 5f)
+                verticalLineTo(19f)
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val Delete: ImageVector by lazy {
+        icon("Delete") {
+            strokePath {
+                moveTo(4f, 7f)
+                horizontalLineTo(20f)
+                moveTo(9f, 7f)
+                verticalLineTo(5f)
+                curveTo(9f, 4.4f, 9.5f, 4f, 10f, 4f)
+                horizontalLineTo(14f)
+                curveTo(14.5f, 4f, 15f, 4.4f, 15f, 5f)
+                verticalLineTo(7f)
+                moveTo(6.5f, 7f)
+                lineTo(7.4f, 18.6f)
+                curveTo(7.5f, 19.4f, 8.2f, 20f, 9f, 20f)
+                horizontalLineTo(15f)
+                curveTo(15.8f, 20f, 16.5f, 19.4f, 16.6f, 18.6f)
+                lineTo(17.5f, 7f)
+                moveTo(10.2f, 11f)
+                verticalLineTo(16.5f)
+                moveTo(13.8f, 11f)
+                verticalLineTo(16.5f)
+            }
+        }
+    }
+
+    val Paste: ImageVector by lazy {
+        icon("Paste") {
+            strokePath {
+                moveTo(9f, 4f)
+                horizontalLineTo(15f)
+                curveTo(15.6f, 4f, 16f, 4.4f, 16f, 5f)
+                verticalLineTo(7f)
+                horizontalLineTo(8f)
+                verticalLineTo(5f)
+                curveTo(8f, 4.4f, 8.4f, 4f, 9f, 4f)
+                close()
+                moveTo(8f, 6f)
+                horizontalLineTo(6.5f)
+                curveTo(5.7f, 6f, 5f, 6.7f, 5f, 7.5f)
+                verticalLineTo(19f)
+                curveTo(5f, 19.8f, 5.7f, 20.5f, 6.5f, 20.5f)
+                horizontalLineTo(17.5f)
+                curveTo(18.3f, 20.5f, 19f, 19.8f, 19f, 19f)
+                verticalLineTo(7.5f)
+                curveTo(19f, 6.7f, 18.3f, 6f, 17.5f, 6f)
+                horizontalLineTo(16f)
+                moveTo(9f, 12f)
+                horizontalLineTo(15f)
+                moveTo(9f, 15.5f)
+                horizontalLineTo(13f)
+            }
+        }
+    }
+
+    val Reset: ImageVector by lazy {
+        icon("Reset") {
+            strokePath {
+                moveTo(5f, 12f)
+                arcTo(7f, 7f, 0f, true, false, 7f, 7f)
+                moveTo(5f, 4f)
+                verticalLineTo(8f)
+                horizontalLineTo(9f)
+            }
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        icon("Info") {
+            strokePath {
+                moveTo(12f, 4f)
+                arcTo(8f, 8f, 0f, false, false, 4f, 12f)
+                arcTo(8f, 8f, 0f, false, false, 12f, 20f)
+                arcTo(8f, 8f, 0f, false, false, 20f, 12f)
+                arcTo(8f, 8f, 0f, false, false, 12f, 4f)
+                close()
+                moveTo(12f, 11f)
+                verticalLineTo(16f)
+                moveTo(12f, 8f)
+                verticalLineTo(8.01f)
+            }
+        }
+    }
 }

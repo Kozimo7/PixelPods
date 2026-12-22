@@ -15,6 +15,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,24 +30,27 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pixelpods.app.bluetooth.BluetoothPermissions
+import com.pixelpods.app.ui.icons.PixelPodsIcons
 import com.pixelpods.app.ui.screens.AudioDeviceScreen
 import com.pixelpods.app.ui.screens.ControlsScreen
+import com.pixelpods.app.ui.screens.EqualizerScreen
 import com.pixelpods.app.ui.screens.HomeScreen
 import com.pixelpods.app.ui.screens.ProtocolLabScreen
 import com.pixelpods.app.ui.theme.PixelPodsTheme
 
 enum class PixelPodsRoute {
     HOME,
+    EQUALIZER,
     CONTROLS,
     AUDIO_DEVICE,
     PROTOCOL_LAB,
 }
 
-private val RouteBackStackSaver = listSaver<List<PixelPodsRoute>, Int>(
-    save = { stack -> stack.map { it.ordinal } },
-    restore = { ordinals ->
-        ordinals
-            .mapNotNull { PixelPodsRoute.entries.getOrNull(it) }
+private val RouteBackStackSaver = listSaver<List<PixelPodsRoute>, String>(
+    save = { stack -> stack.map { it.name } },
+    restore = { names ->
+        names
+            .mapNotNull { name -> PixelPodsRoute.entries.firstOrNull { it.name == name } }
             .ifEmpty { listOf(PixelPodsRoute.HOME) }
     },
 )
@@ -88,6 +97,15 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(listOf(PixelPodsRoute.HOME))
                 }
                 val currentRoute = backStack.lastOrNull() ?: PixelPodsRoute.HOME
+                val isTopLevelTab = currentRoute == PixelPodsRoute.HOME ||
+                    currentRoute == PixelPodsRoute.EQUALIZER
+                val selectTopLevelTab: (PixelPodsRoute) -> Unit = { tab ->
+                    backStack = when (tab) {
+                        PixelPodsRoute.HOME -> listOf(PixelPodsRoute.HOME)
+                        PixelPodsRoute.EQUALIZER -> listOf(PixelPodsRoute.HOME, PixelPodsRoute.EQUALIZER)
+                        else -> backStack
+                    }
+                }
                 val navigateTo: (PixelPodsRoute) -> Unit = { route ->
                     if (backStack.lastOrNull() != route) {
                         backStack = backStack + route
@@ -101,56 +119,97 @@ class MainActivity : ComponentActivity() {
 
                 BackHandler(enabled = backStack.size > 1, onBack = popBack)
 
-                AnimatedContent(
-                    targetState = currentRoute,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(durationMillis = ROUTE_FADE_MS)) togetherWith
-                            fadeOut(animationSpec = tween(durationMillis = ROUTE_FADE_MS))
+                Scaffold(
+                    bottomBar = {
+                        if (isTopLevelTab) {
+                            NavigationBar {
+                                NavigationBarItem(
+                                    selected = currentRoute == PixelPodsRoute.HOME,
+                                    onClick = { selectTopLevelTab(PixelPodsRoute.HOME) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = PixelPodsIcons.Headphones,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = { Text("Pods") },
+                                )
+                                NavigationBarItem(
+                                    selected = currentRoute == PixelPodsRoute.EQUALIZER,
+                                    onClick = { selectTopLevelTab(PixelPodsRoute.EQUALIZER) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = PixelPodsIcons.Equalizer,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = { Text("Equalizer") },
+                                )
+                            }
+                        }
                     },
-                    label = "pixelPodsRoute",
-                ) { route ->
-                    when (route) {
-                        PixelPodsRoute.HOME -> HomeScreen(
-                            uiState = uiState,
-                            onRequestPermissions = ::requestRequiredPermissions,
-                            onAction = repo::dispatch,
-                            onOpenControls = { navigateTo(PixelPodsRoute.CONTROLS) },
-                            onOpenAudioDevice = { navigateTo(PixelPodsRoute.AUDIO_DEVICE) },
-                            onOpenProtocolLab = { navigateTo(PixelPodsRoute.PROTOCOL_LAB) },
-                        )
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                ) { outerPadding ->
+                    val tabBottomPadding = outerPadding.calculateBottomPadding()
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(durationMillis = ROUTE_FADE_MS)) togetherWith
+                                fadeOut(animationSpec = tween(durationMillis = ROUTE_FADE_MS))
+                        },
+                        label = "pixelPodsRoute",
+                    ) { route ->
+                        when (route) {
+                            PixelPodsRoute.HOME -> HomeScreen(
+                                uiState = uiState,
+                                onRequestPermissions = ::requestRequiredPermissions,
+                                onAction = repo::dispatch,
+                                onOpenControls = { navigateTo(PixelPodsRoute.CONTROLS) },
+                                onOpenAudioDevice = { navigateTo(PixelPodsRoute.AUDIO_DEVICE) },
+                                onOpenProtocolLab = { navigateTo(PixelPodsRoute.PROTOCOL_LAB) },
+                                bottomPadding = tabBottomPadding,
+                            )
 
-                        PixelPodsRoute.CONTROLS -> ControlsScreen(
-                            uiState = uiState,
-                            onBack = popBack,
-                            onAction = repo::dispatch,
-                        )
+                            PixelPodsRoute.EQUALIZER -> EqualizerScreen(
+                                uiState = uiState,
+                                onEqAction = repo::dispatchEq,
+                                bottomPadding = tabBottomPadding,
+                            )
 
-                        PixelPodsRoute.AUDIO_DEVICE -> AudioDeviceScreen(
-                            uiState = uiState,
-                            onBack = popBack,
-                            onAction = repo::dispatch,
-                        )
+                            PixelPodsRoute.CONTROLS -> ControlsScreen(
+                                uiState = uiState,
+                                onBack = popBack,
+                                onAction = repo::dispatch,
+                            )
 
-                        PixelPodsRoute.PROTOCOL_LAB -> ProtocolLabScreen(
-                            uiState = uiState,
-                            protocolLog = protocolLog,
-                            onBack = popBack,
-                            onRefreshDevices = { repo.refreshPermissionsAndDevices() },
-                            onAction = repo::dispatch,
-                            onAssociateCdm = { address ->
-                                pendingCdmAddress = address
-                                repo.requestCompanionAssociation(address) { sender ->
-                                    if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                        runCatching {
-                                            cdmLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                            PixelPodsRoute.AUDIO_DEVICE -> AudioDeviceScreen(
+                                uiState = uiState,
+                                onBack = popBack,
+                                onAction = repo::dispatch,
+                            )
+
+                            PixelPodsRoute.PROTOCOL_LAB -> ProtocolLabScreen(
+                                uiState = uiState,
+                                protocolLog = protocolLog,
+                                onBack = popBack,
+                                onRefreshDevices = { repo.refreshPermissionsAndDevices() },
+                                onAction = repo::dispatch,
+                                onEqAction = repo::dispatchEq,
+                                onAssociateCdm = { address ->
+                                    pendingCdmAddress = address
+                                    repo.requestCompanionAssociation(address) { sender ->
+                                        if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                                            runCatching {
+                                                cdmLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            copyableLogs = { repo.copyableLogsText() },
-                            onSetLabVisible = repo::setProtocolLabVisible,
-                            onPreviewPopup = repo::triggerCaseOpenPopupPreview,
-                        )
+                                },
+                                copyableLogs = { repo.copyableLogsText() },
+                                onSetLabVisible = repo::setProtocolLabVisible,
+                                onPreviewPopup = repo::triggerCaseOpenPopupPreview,
+                            )
+                        }
                     }
                 }
             }

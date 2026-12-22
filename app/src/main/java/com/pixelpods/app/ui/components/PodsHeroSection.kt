@@ -54,6 +54,7 @@ fun PodsHeroSection(
                 battery = telemetry.leftBattery,
                 statusLabel = telemetry.leftPlacement.label,
                 isHighlighted = telemetry.leftPlacement == EarPlacement.IN_EAR,
+                isMuted = telemetry.leftPlacement == EarPlacement.DISCONNECTED,
                 modifier = Modifier.weight(1f),
             )
             HardwareUnitColumn(
@@ -62,6 +63,7 @@ fun PodsHeroSection(
                 battery = telemetry.rightBattery,
                 statusLabel = telemetry.rightPlacement.label,
                 isHighlighted = telemetry.rightPlacement == EarPlacement.IN_EAR,
+                isMuted = telemetry.rightPlacement == EarPlacement.DISCONNECTED,
                 modifier = Modifier.weight(1f),
             )
             HardwareUnitColumn(
@@ -109,6 +111,7 @@ private fun HardwareUnitColumn(
     statusLabel: String,
     isHighlighted: Boolean,
     modifier: Modifier = Modifier,
+    isMuted: Boolean = false,
 ) {
     val level = battery.clampedLevel
     val targetFraction = (level ?: 0) / 100f
@@ -142,7 +145,7 @@ private fun HardwareUnitColumn(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (level != null) {
+            tint = if (level != null && !isMuted) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant

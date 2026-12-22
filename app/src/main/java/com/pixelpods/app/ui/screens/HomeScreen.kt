@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -82,6 +85,7 @@ fun HomeScreen(
     onOpenControls: () -> Unit,
     onOpenAudioDevice: () -> Unit,
     onOpenProtocolLab: () -> Unit,
+    bottomPadding: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val telemetry = uiState.telemetry
@@ -97,6 +101,11 @@ fun HomeScreen(
     }
 
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
+    val resolvedBottomPadding = if (bottomPadding > 0.dp) {
+        bottomPadding
+    } else {
+        navInsets.calculateBottomPadding()
+    }
 
     Scaffold(
         topBar = {
@@ -149,7 +158,7 @@ fun HomeScreen(
                 start = 16.dp,
                 top = 12.dp,
                 end = 16.dp,
-                bottom = 16.dp + navInsets.calculateBottomPadding(),
+                bottom = 16.dp + resolvedBottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -179,6 +188,7 @@ fun HomeScreen(
             ) {
                 item(key = "overlay_permission_strip") {
                     OverlayPermissionStrip(
+                        onOpenAppInfo = { openAppInfoSettings(context) },
                         onAllowOverlay = { openOverlayPermissionSettings(context) },
                         onDismiss = { overlayPromptDismissed = true },
                     )
@@ -541,6 +551,7 @@ fun HomeScreen(
             onAutoResumeGraceChange = { onAction(PodsAction.SetAutoResumeGrace(it)) },
             onAutoConnectLidChange = { onAction(PodsAction.SetAutoConnectOnLidOpen(it)) },
             onCaseOpenPopupChange = { onAction(PodsAction.SetCaseOpenPopup(it)) },
+            onOpenAppInfo = { openAppInfoSettings(context) },
             onOpenOverlaySettings = { openOverlayPermissionSettings(context) },
             onDismiss = { showAutomationSheet = false },
         )
@@ -633,8 +644,10 @@ private fun ConnectPromptRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OverlayPermissionStrip(
+    onOpenAppInfo: () -> Unit,
     onAllowOverlay: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -645,50 +658,53 @@ private fun OverlayPermissionStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Icon(
+                    imageVector = PixelPodsIcons.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
                 Text(
                     text = "Enable homescreen case-open popup",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = PixelPodsIcons.Close,
-                        contentDescription = "Dismiss",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Text(
+                text = "Sideloaded on Android 15+? Step 1: Open App Info → tap ⋮ (top right) → Allow restricted settings. Step 2: Allow display over other apps.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "Instant floating sheet when lid opens",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                TextButton(
+                OutlinedButton(
+                    onClick = onOpenAppInfo,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Open App Info")
+                }
+                FilledTonalButton(
                     onClick = onAllowOverlay,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Allow overlay")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Dismiss")
                 }
             }
         }
@@ -751,6 +767,7 @@ private fun AutomationBottomSheet(
     onAutoResumeGraceChange: (AutoResumeGrace) -> Unit,
     onAutoConnectLidChange: (Boolean) -> Unit,
     onCaseOpenPopupChange: (Boolean) -> Unit,
+    onOpenAppInfo: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -840,7 +857,7 @@ private fun AutomationBottomSheet(
                         if (hasOverlayPermission) {
                             "Floating overlay active on homescreen"
                         } else {
-                            "Enable 'Display over other apps' for instant homescreen popup"
+                            "Sideloaded on Android 15+? Step 1: Open App Info → tap ⋮ (top right) → Allow restricted settings. Step 2: Allow display over other apps."
                         },
                     )
                 },
@@ -852,14 +869,36 @@ private fun AutomationBottomSheet(
                 },
             )
             if (caseOpenPopupEnabled && !hasOverlayPermission) {
-                TextButton(
-                    onClick = onOpenOverlaySettings,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("Allow overlay")
+                    OutlinedButton(
+                        onClick = onOpenAppInfo,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Open App Info")
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenOverlaySettings,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Allow overlay")
+                    }
                 }
             }
         }
+    }
+}
+
+private fun openAppInfoSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                "package:${context.packageName}".toUri(),
+            ),
+        )
     }
 }
 
