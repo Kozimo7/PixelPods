@@ -43,7 +43,10 @@ sealed interface AapEvent {
         data class PersonalizedVolume(val enabled: Boolean) : ControlSettingUpdate
         data class ConversationAwareness(val enabled: Boolean) : ControlSettingUpdate
         data class AdaptiveNoiseLevel(val level: Int) : ControlSettingUpdate
-        data class CaseSoundsUpdate(val enabled: Boolean) : ControlSettingUpdate
+        data class CaseSoundsUpdate(
+            val enabled: Boolean,
+            val rawByte: Int = if (enabled) 0x01 else 0x02,
+        ) : ControlSettingUpdate
         data class LoudSoundReduction(val enabled: Boolean) : ControlSettingUpdate
         data class AllowOffUpdate(val enabled: Boolean) : ControlSettingUpdate
     }
@@ -116,7 +119,7 @@ sealed interface AapEvent {
         is ControlSettingUpdate.AdaptiveNoiseLevel ->
             "Adaptive Level=$level"
         is ControlSettingUpdate.CaseSoundsUpdate ->
-            "Case Sounds=$enabled"
+            "Case Sounds=$enabled (0x${rawByte.toString(16).uppercase().padStart(2, '0')})"
         is ControlSettingUpdate.LoudSoundReduction ->
             "Loud Sound Reduction=$enabled"
         is ControlSettingUpdate.AllowOffUpdate ->
@@ -301,6 +304,99 @@ object AapPackets {
         0x09, 0x00, subOpcode.toByte(), data1,
         data2, 0x00, 0x00,
     )
+
+    /**
+     * Splits a potentially coalesced L2CAP buffer into individual AAP events in wire order.
+     */
+    fun parseInboundFrames(bytes: ByteArray): List<AapEvent> {
+        if (bytes.isEmpty()) return emptyList()
+        val events = mutableListOf<AapEvent>()
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = findFrameEnd(bytes, offset)
+            events += parseInbound(bytes.copyOfRange(offset, end))
+            offset = end
+        }
+        return events
+    }
+
+    /**
+     * Returns true if any frame header in [bytes] carries [opcode].
+     */
+    fun containsHeaderOpcode(bytes: ByteArray, opcode: Int): Boolean {
+        var i = 0
+        while (i + 5 < bytes.size) {
+            if (matchesPrefixAt(bytes, i, HEADER) &&
+                bytes[i + 5] == 0x00.toByte() &&
+                (bytes[i + 4].toInt() and 0xFF) == opcode
+            ) {
+                return true
+            }
+            i++
+        }
+        return false
+    }
+
+    private fun findFrameEnd(bytes: ByteArray, start: Int): Int {
+        if (isHandshakeAckStart(bytes, start)) {
+            return findNextFrameStart(bytes, start + HANDSHAKE_ACK_PREFIX.size)
+        }
+        if (isAapHeaderStart(bytes, start)) {
+            val opcode = bytes[start + 4].toInt() and 0xFF
+            if (opcode == OPCODE_PROXIMITY_KEYS) {
+                val tlvLen = proximityKeysFrameLength(bytes, start)
+                if (tlvLen != null) return start + tlvLen
+                return findNextFrameStart(bytes, start + 6)
+            }
+            if (opcode == OPCODE_BATTERY && start + 7 <= bytes.size) {
+                val declaredCount = bytes[start + 6].toInt() and 0xFF
+                val batteryEnd = start + 7 + declaredCount * 5
+                if (batteryEnd == bytes.size ||
+                    (batteryEnd < bytes.size && isFrameStart(bytes, batteryEnd))
+                ) {
+                    return batteryEnd
+                }
+                return findNextFrameStart(bytes, start + 7)
+            }
+            return findNextFrameStart(bytes, start + 6)
+        }
+        return findNextFrameStart(bytes, start + 1)
+    }
+
+    private fun proximityKeysFrameLength(bytes: ByteArray, start: Int): Int? {
+        if (start + 7 > bytes.size) return null
+        val keyCount = bytes[start + 6].toInt() and 0xFF
+        var cursor = start + 7
+        repeat(keyCount) {
+            if (cursor + 4 > bytes.size) return null
+            val keyLen = (bytes[cursor + 2].toInt() and 0xFF) or
+                ((bytes[cursor + 3].toInt() and 0xFF) shl 8)
+            if (keyLen < 0 || cursor + 4 + keyLen > bytes.size) return null
+            cursor += 4 + keyLen
+        }
+        return cursor - start
+    }
+
+    private fun findNextFrameStart(bytes: ByteArray, from: Int): Int {
+        var i = from
+        while (i < bytes.size) {
+            if (isFrameStart(bytes, i)) return i
+            i++
+        }
+        return bytes.size
+    }
+
+    private fun isFrameStart(bytes: ByteArray, offset: Int): Boolean =
+        isAapHeaderStart(bytes, offset) || isHandshakeAckStart(bytes, offset)
+
+    private fun isHandshakeAckStart(bytes: ByteArray, offset: Int): Boolean =
+        matchesPrefixAt(bytes, offset, HANDSHAKE_ACK_PREFIX) &&
+            !isAapHeaderStart(bytes, offset + 2)
+
+    private fun isAapHeaderStart(bytes: ByteArray, offset: Int): Boolean =
+        offset + 6 <= bytes.size &&
+            matchesPrefixAt(bytes, offset, HEADER) &&
+            bytes[offset + 5] == 0x00.toByte()
 
     fun parseInbound(frame: ByteArray): AapEvent {
         if (frame.size >= HANDSHAKE_ACK_PREFIX.size && matchesPrefix(frame, HANDSHAKE_ACK_PREFIX)) {
@@ -509,7 +605,10 @@ object AapPackets {
             SUB_ADAPTIVE_VOLUME -> AapEvent.ControlSettingUpdate.PersonalizedVolume(enabled = data1Int == 0x01)
             SUB_CONVERSATION_AWARENESS -> AapEvent.ControlSettingUpdate.ConversationAwareness(enabled = data1Int == 0x01)
             SUB_ADAPTIVE_LEVEL -> AapEvent.ControlSettingUpdate.AdaptiveNoiseLevel(level = data1Int.coerceIn(0, 100))
-            SUB_CASE_SOUNDS -> AapEvent.ControlSettingUpdate.CaseSoundsUpdate(enabled = data1Int == 0x01)
+            SUB_CASE_SOUNDS -> AapEvent.ControlSettingUpdate.CaseSoundsUpdate(
+                enabled = data1Int == 0x01,
+                rawByte = data1Int,
+            )
             SUB_HEARING_ASSIST -> AapEvent.ControlSettingUpdate.LoudSoundReduction(enabled = data1Int == 0x01)
             SUB_ALLOW_OFF -> AapEvent.ControlSettingUpdate.AllowOffUpdate(enabled = data1Int == 0x01)
             else -> AapEvent.RawUnknown(toHexString(frame))
@@ -544,10 +643,13 @@ object AapPackets {
         return result
     }
 
-    private fun matchesPrefix(frame: ByteArray, prefix: ByteArray): Boolean {
-        if (frame.size < prefix.size) return false
+    private fun matchesPrefix(frame: ByteArray, prefix: ByteArray): Boolean =
+        matchesPrefixAt(frame, 0, prefix)
+
+    private fun matchesPrefixAt(frame: ByteArray, offset: Int, prefix: ByteArray): Boolean {
+        if (offset < 0 || offset + prefix.size > frame.size) return false
         for (i in prefix.indices) {
-            if (frame[i] != prefix[i]) return false
+            if (frame[offset + i] != prefix[i]) return false
         }
         return true
     }

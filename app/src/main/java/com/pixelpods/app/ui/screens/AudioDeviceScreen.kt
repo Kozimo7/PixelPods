@@ -203,7 +203,9 @@ fun AudioDeviceScreen(
                                 ),
                             headlineContent = { Text("Charging Case Sounds") },
                             supportingContent = {
-                                Text("Play chimes for charging, low battery, and pairing")
+                                Text(
+                                    "Keep at least one AirPod in or near the open case while toggling to sync chimes. Cases muted via Apple Find My may need a toggle on an Apple device or a case reset.",
+                                )
                             },
                             trailingContent = {
                                 Switch(

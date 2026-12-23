@@ -117,6 +117,7 @@ data class BatteryReading(
     val level: Int? = null,
     val isCharging: Boolean = false,
     val source: TelemetrySource = TelemetrySource.NONE,
+    val isCached: Boolean = false,
 ) {
     val clampedLevel: Int?
         get() = level?.coerceIn(0, 100)
@@ -199,6 +200,8 @@ data class PodsTelemetry(
     val micMode: MicMode = MicMode.AUTOMATIC,
     val toneVolume: Int = 100,
     val caseSoundsEnabled: Boolean = true,
+    val caseSoundsKnown: Boolean = false,
+    val aapCaseInContact: Boolean = false,
     val hardwareEqEnabled: Boolean = false,
     val hardwareEqLow: Int = 50,
     val hardwareEqMid: Int = 50,
@@ -270,6 +273,12 @@ data class PodsTelemetry(
     val isAapConnected: Boolean
         get() = status == ConnectionStatus.CONNECTED_AAP
 
+    val isTelemetryCached: Boolean
+        get() {
+            val present = listOf(leftBattery, rightBattery, caseBattery).filter { it.clampedLevel != null }
+            return present.isNotEmpty() && present.all { it.isCached }
+        }
+
     val activeTelemetrySource: TelemetrySource
         get() {
             val sources = listOf(leftBattery.source, rightBattery.source, caseBattery.source)
@@ -290,6 +299,7 @@ data class PodsPreferences(
     val autoResumeGrace: AutoResumeGrace = AutoResumeGrace.SEC_60,
     val autoConnectOnLidOpen: Boolean = true,
     val swapLeftRightTelemetry: Boolean = false,
+    val caseSoundsEnabled: Boolean? = null,
 )
 
 data class PodsUiState(

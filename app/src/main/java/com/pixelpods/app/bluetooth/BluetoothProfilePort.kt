@@ -87,6 +87,19 @@ class AndroidBluetoothProfileAdapter(context: Context) : BluetoothProfilePort {
             return
         }
 
+        val cachedProxy = a2dpProxy
+        if (cachedProxy != null) {
+            val matched = runCatching {
+                cachedProxy.connectedDevices.any { device ->
+                    device.address.equals(address, ignoreCase = true)
+                }
+            }.getOrDefault(false)
+            if (matched) {
+                onResult(true)
+                return
+            }
+        }
+
         val activeProfiles = buildList {
             val a2dpConnected = runCatching {
                 adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothAdapter.STATE_CONNECTED

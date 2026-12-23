@@ -130,4 +130,21 @@ class CaseStateDisplayTest {
         assertEquals(CaseOccupancy.UNKNOWN, oneOutOneDisconnectedUnknownLid.caseOccupancy)
         assertEquals("--", oneOutOneDisconnectedUnknownLid.caseStatusLabel)
     }
+
+    @Test
+    fun cachedTelemetryFlagTrueOnlyWhenAllPresentReadingsAreCached() {
+        val allCached = PodsTelemetry(
+            leftBattery = BatteryReading(80, false, TelemetrySource.AAP_EXACT, isCached = true),
+            rightBattery = BatteryReading(90, false, TelemetrySource.AAP_EXACT, isCached = true),
+            caseBattery = BatteryReading(null, false, TelemetrySource.NONE, isCached = false),
+        )
+        assertEquals(true, allCached.isTelemetryCached)
+
+        val partiallyLive = allCached.copy(
+            caseBattery = BatteryReading(70, false, TelemetrySource.BLE_COARSE, isCached = false),
+        )
+        assertEquals(false, partiallyLive.isTelemetryCached)
+
+        assertEquals(false, PodsTelemetry().isTelemetryCached)
+    }
 }
