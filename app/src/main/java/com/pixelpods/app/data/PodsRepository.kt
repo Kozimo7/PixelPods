@@ -352,13 +352,19 @@ class PodsRepository(
                 )
             }
             is PodsAction.SetCaseSounds -> {
-                val prev = _uiState.value.telemetry.caseSoundsEnabled
+                val telemetry = _uiState.value.telemetry
+                val prev = telemetry.caseSoundsEnabled
+                val prevKnown = telemetry.caseSoundsKnown
                 updatePreferences { it.copy(caseSoundsEnabled = action.enabled) }
                 sendAapCommand(
                     bytes = AapPackets.setCaseSounds(action.enabled),
                     description = "Set Case Sounds: ${action.enabled}",
-                    optimisticUpdate = { copy(caseSoundsEnabled = action.enabled) },
-                    revertUpdate = { copy(caseSoundsEnabled = prev) },
+                    optimisticUpdate = {
+                        copy(caseSoundsEnabled = action.enabled, caseSoundsKnown = false)
+                    },
+                    revertUpdate = {
+                        copy(caseSoundsEnabled = prev, caseSoundsKnown = prevKnown)
+                    },
                 )
             }
             is PodsAction.RenameAirPods -> {

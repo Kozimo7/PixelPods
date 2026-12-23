@@ -435,4 +435,16 @@ class AapPacketsTest {
             (events[1] as AapEvent.ControlSettingUpdate.Mode).listeningMode,
         )
     }
+
+    @Test
+    fun leadingGarbage0100BeforeAapHeaderDoesNotSwallowFrame() {
+        val prefixed = byteArrayOf(0x01, 0x00) + AapPackets.setListeningMode(ListeningMode.TRANSPARENCY)
+        val events = AapPackets.parseInboundFrames(prefixed)
+        assertEquals(2, events.size)
+        assertTrue(events[0] is AapEvent.RawUnknown)
+        assertEquals(
+            ListeningMode.TRANSPARENCY,
+            (events[1] as AapEvent.ControlSettingUpdate.Mode).listeningMode,
+        )
+    }
 }

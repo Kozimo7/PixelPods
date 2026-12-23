@@ -338,13 +338,10 @@ object AapPackets {
     }
 
     private fun findFrameEnd(bytes: ByteArray, start: Int): Int {
-        if (matchesPrefixAt(bytes, start, HANDSHAKE_ACK_PREFIX)) {
+        if (isHandshakeAckStart(bytes, start)) {
             return findNextFrameStart(bytes, start + HANDSHAKE_ACK_PREFIX.size)
         }
-        if (start + 6 <= bytes.size &&
-            matchesPrefixAt(bytes, start, HEADER) &&
-            bytes[start + 5] == 0x00.toByte()
-        ) {
+        if (isAapHeaderStart(bytes, start)) {
             val opcode = bytes[start + 4].toInt() and 0xFF
             if (opcode == OPCODE_PROXIMITY_KEYS) {
                 val tlvLen = proximityKeysFrameLength(bytes, start)
@@ -390,9 +387,11 @@ object AapPackets {
     }
 
     private fun isFrameStart(bytes: ByteArray, offset: Int): Boolean =
-        isAapHeaderStart(bytes, offset) ||
-            (matchesPrefixAt(bytes, offset, HANDSHAKE_ACK_PREFIX) &&
-                !isAapHeaderStart(bytes, offset + 2))
+        isAapHeaderStart(bytes, offset) || isHandshakeAckStart(bytes, offset)
+
+    private fun isHandshakeAckStart(bytes: ByteArray, offset: Int): Boolean =
+        matchesPrefixAt(bytes, offset, HANDSHAKE_ACK_PREFIX) &&
+            !isAapHeaderStart(bytes, offset + 2)
 
     private fun isAapHeaderStart(bytes: ByteArray, offset: Int): Boolean =
         offset + 6 <= bytes.size &&
