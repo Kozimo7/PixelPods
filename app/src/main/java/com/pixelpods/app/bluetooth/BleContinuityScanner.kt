@@ -34,7 +34,12 @@ class BleContinuityScanner(
     @Volatile
     private var currentLowPower: Boolean? = null
 
-    private val lastEmitByAddress = ConcurrentHashMap<String, Long>()
+    private val lastEmitByAddress = ConcurrentHashMap<String, LastEmit>()
+
+    private data class LastEmit(
+        val timestampMs: Long,
+        val statusWord: Int?,
+    )
 
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -62,17 +67,19 @@ class BleContinuityScanner(
         val address = result.device?.address
         val key = address ?: UNKNOWN_DEVICE_KEY
         val now = SystemClock.elapsedRealtime()
+        val statusWord = BleContinuityParser.extractStatusWord(payload)
         val throttleMs = if (currentLowPower == false) {
             BALANCED_THROTTLE_MS
         } else {
             LOW_POWER_THROTTLE_MS
         }
-        val last = lastEmitByAddress[key] ?: 0L
-        if (now - last < throttleMs) return
+        val last = lastEmitByAddress[key]
+        val statusChanged = statusWord != null && last != null && statusWord != last.statusWord
+        if (!statusChanged && last != null && now - last.timestampMs < throttleMs) return
         if (lastEmitByAddress.size >= MAX_TRACKED_ADDRESSES) {
             lastEmitByAddress.clear()
         }
-        lastEmitByAddress[key] = now
+        lastEmitByAddress[key] = LastEmit(now, statusWord)
 
         onRawResult(address, payload, result.rssi)
     }

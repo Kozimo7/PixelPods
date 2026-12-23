@@ -31,6 +31,11 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
         ),
         autoConnectOnLidOpen = prefs.getBoolean(KEY_AUTO_CONNECT_LID, true),
         swapLeftRightTelemetry = prefs.getBoolean(KEY_SWAP_LR, false),
+        caseSoundsEnabled = if (prefs.contains(KEY_CASE_SOUNDS)) {
+            prefs.getBoolean(KEY_CASE_SOUNDS, true)
+        } else {
+            null
+        },
     )
 
     override fun save(prefs: PodsPreferences) {
@@ -42,6 +47,11 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
             putInt(KEY_AUTO_RESUME_GRACE, prefs.autoResumeGrace.seconds)
             putBoolean(KEY_AUTO_CONNECT_LID, prefs.autoConnectOnLidOpen)
             putBoolean(KEY_SWAP_LR, prefs.swapLeftRightTelemetry)
+            if (prefs.caseSoundsEnabled != null) {
+                putBoolean(KEY_CASE_SOUNDS, prefs.caseSoundsEnabled)
+            } else {
+                remove(KEY_CASE_SOUNDS)
+            }
         }
     }
 
@@ -119,6 +129,7 @@ class SharedPrefsStore(context: Context) : PreferencesStore {
         const val KEY_AUTO_RESUME_GRACE = "auto_resume_grace_seconds"
         const val KEY_AUTO_CONNECT_LID = "auto_connect_lid"
         const val KEY_SWAP_LR = "swap_left_right_telemetry"
+        const val KEY_CASE_SOUNDS = "case_sounds_enabled"
         const val KEY_PROXIMITY_IRK = "proximity_irk_hex"
         const val KEY_PROXIMITY_ENC = "proximity_enc_hex"
         const val KEY_EQ_ENABLED = "eq_enabled"

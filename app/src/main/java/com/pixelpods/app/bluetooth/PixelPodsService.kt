@@ -17,7 +17,9 @@ import androidx.core.app.NotificationCompat
 import com.pixelpods.app.PixelPodsApp
 import com.pixelpods.app.R
 import com.pixelpods.app.model.BatteryReading
+import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.ConnectionStatus
+import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.widget.PixelPodsWidget
@@ -237,6 +239,13 @@ class PixelPodsService : Service() {
             return
         }
 
+        if (isForeground && isScreenInteractive) {
+            burstStepDownJob?.cancel()
+            burstStepDownJob = null
+            bleScanner?.start(lowPower = false)
+            return
+        }
+
         if (triggerBurst) {
             bleScanner?.start(lowPower = false)
             burstStepDownJob?.cancel()
@@ -244,7 +253,7 @@ class PixelPodsService : Service() {
                 delay(BALANCED_BURST_MS)
                 val latestState = repo.uiState.value
                 val latestFg = repo.isAppForeground.value
-                if (shouldScanBle(latestState, latestFg)) {
+                if (shouldScanBle(latestState, latestFg) && !latestFg) {
                     bleScanner?.start(lowPower = true)
                 }
             }
@@ -325,6 +334,9 @@ class PixelPodsService : Service() {
         val left: BatteryReading,
         val right: BatteryReading,
         val case: BatteryReading,
+        val lidState: CaseLidState,
+        val leftPlacement: EarPlacement,
+        val rightPlacement: EarPlacement,
     ) {
         companion object {
             fun from(state: PodsUiState): SurfaceSyncProjection = SurfaceSyncProjection(
@@ -335,6 +347,9 @@ class PixelPodsService : Service() {
                 left = state.telemetry.leftBattery,
                 right = state.telemetry.rightBattery,
                 case = state.telemetry.caseBattery,
+                lidState = state.telemetry.lidState,
+                leftPlacement = state.telemetry.leftPlacement,
+                rightPlacement = state.telemetry.rightPlacement,
             )
         }
     }

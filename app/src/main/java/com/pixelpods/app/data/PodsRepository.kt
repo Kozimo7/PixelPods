@@ -353,6 +353,7 @@ class PodsRepository(
             }
             is PodsAction.SetCaseSounds -> {
                 val prev = _uiState.value.telemetry.caseSoundsEnabled
+                updatePreferences { it.copy(caseSoundsEnabled = action.enabled) }
                 sendAapCommand(
                     bytes = AapPackets.setCaseSounds(action.enabled),
                     description = "Set Case Sounds: ${action.enabled}",
@@ -730,7 +731,7 @@ class PodsRepository(
         val snapshot = BleContinuityParser.parse(
             data = manufacturerData,
             rssi = rssi,
-            encKey = if (isOwnerVerified || irk == null) encKey else null,
+            encKey = if (isOwnerVerified) encKey else null,
         ) ?: return BleScanOutcome()
 
         return processBleSnapshot(
@@ -804,6 +805,7 @@ class PodsRepository(
 
             BleReductionResult(
                 changed = changed,
+                effects = transition.effects,
                 autoConnectEffect = lidResult.effect,
                 timeoutAction = timeoutAction,
             )
@@ -833,6 +835,8 @@ class PodsRepository(
             LidTimeoutAction.CANCEL -> cancelLidTimeout()
             LidTimeoutAction.NONE -> Unit
         }
+
+        dispatchSessionEffects(result.effects)
 
         return BleScanOutcome(
             autoConnectTriggered = autoConnectTriggered,
@@ -1008,16 +1012,18 @@ class PodsRepository(
             }
             is AapTransportEvent.Log -> appendLog(event.direction, event.summary, event.hex)
             is AapTransportEvent.Frame -> {
-                val parsed = AapPackets.parseInbound(event.bytes)
-                val isProximityKeysFrame = parsed is AapEvent.ProximityKeysUpdate ||
-                    (event.bytes.size >= 5 && (event.bytes[4].toInt() and 0xFF) == OPCODE_PROXIMITY_KEYS)
-                val hex = if (isProximityKeysFrame) {
+                val events = AapPackets.parseInboundFrames(event.bytes)
+                val chunkHasKeys = events.any { it is AapEvent.ProximityKeysUpdate } ||
+                    AapPackets.containsHeaderOpcode(event.bytes, OPCODE_PROXIMITY_KEYS)
+                val hex = if (chunkHasKeys) {
                     "[redacted]"
                 } else {
                     AapPackets.toHexString(event.bytes)
                 }
-                appendLog(LogDirection.RX, parsed.summary(), hex)
-                applySessionInput(SessionInput.InboundAapEvent(parsed))
+                events.forEachIndexed { index, parsed ->
+                    appendLog(LogDirection.RX, parsed.summary(), if (index == 0) hex else "")
+                    applySessionInput(SessionInput.InboundAapEvent(parsed))
+                }
             }
         }
     }
@@ -1142,22 +1148,25 @@ class PodsRepository(
             }
         }
 
-        if (reduced.effects.isNotEmpty()) {
-            scope.launch {
-                reduced.effects.forEachIndexed { index, effect ->
-                    when (effect) {
-                        is SessionEffect.SendAapPacket -> {
-                            if (index > 0) delay(90)
-                            val ok = aapTransport.send(effect.bytes, effect.description)
-                            if (!ok) {
-                                applySessionInput(SessionInput.CommandWriteFailed(effect.description))
-                            }
+        dispatchSessionEffects(reduced.effects)
+        return reduced.changed
+    }
+
+    private fun dispatchSessionEffects(effects: List<SessionEffect>) {
+        if (effects.isEmpty()) return
+        scope.launch {
+            effects.forEachIndexed { index, effect ->
+                when (effect) {
+                    is SessionEffect.SendAapPacket -> {
+                        if (index > 0) delay(90)
+                        val ok = aapTransport.send(effect.bytes, effect.description)
+                        if (!ok) {
+                            applySessionInput(SessionInput.CommandWriteFailed(effect.description))
                         }
                     }
                 }
             }
         }
-        return reduced.changed
     }
 
     private fun sendHandshakeSequence() {
@@ -1261,6 +1270,7 @@ class PodsRepository(
 
     private data class BleReductionResult(
         val changed: Boolean,
+        val effects: List<SessionEffect>,
         val autoConnectEffect: AutomationEffect.AutoConnectAudio?,
         val timeoutAction: LidTimeoutAction,
     )
@@ -1277,7 +1287,7 @@ class PodsRepository(
 
     private companion object {
         const val MAX_LOG_ENTRIES = 200
-        const val LID_OPEN_TIMEOUT_IN_CASE_MS = 7_000L
+        const val LID_OPEN_TIMEOUT_IN_CASE_MS = 4_500L
         const val LID_OPEN_TIMEOUT_OUT_OF_CASE_MS = 10_000L
         const val OPCODE_PROXIMITY_KEYS = 0x31
         const val RPA_TYPE_MASK = 0xC0
