@@ -227,6 +227,8 @@ class AapPacketsTest {
         val caseSounds = AapPackets.parseInbound(AapPackets.setCaseSounds(false))
             as AapEvent.ControlSettingUpdate.CaseSoundsUpdate
         assertFalse(caseSounds.enabled)
+        assertEquals(0x02, caseSounds.rawByte)
+        assertTrue(caseSounds.summary().contains("0x02"))
 
         assertNull(AapPackets.renameDevice("   "))
         assertNull(AapPackets.renameDevice("A".repeat(33)))
@@ -374,5 +376,63 @@ class AapPacketsTest {
         assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x04, 0x01, 0x01)) is AapEvent.RawUnknown)
         assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x04, 0x00, 0x05)) is AapEvent.RawUnknown)
         assertTrue(AapPackets.parseInbound(byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0x0D, 0x7F)) is AapEvent.RawUnknown)
+    }
+
+    @Test
+    fun parsesCoalescedStartupBurstInExactOrder() {
+        val ack = byteArrayOf(0x01, 0x00, 0x04, 0x00, 0x00, 0x00)
+        val metadata = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x1D, 0x00) +
+            "A3063".encodeToByteArray() + byteArrayOf(0x00)
+        val primary = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x08, 0x00, 0x01, 0x00, 0x01, 0x00)
+        val battery = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x04, 0x00, 0x03,
+            0x04, 0x01, 90, 0x02, 0x01,
+            0x02, 0x01, 95, 0x01, 0x01,
+            0x08, 0x01, 70, 0x02, 0x01,
+        )
+        val ear = byteArrayOf(0x04, 0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x02)
+        val caseSounds = AapPackets.setCaseSounds(true)
+
+        val coalesced = ack + metadata + primary + battery + ear + caseSounds
+        val events = AapPackets.parseInboundFrames(coalesced)
+        assertEquals(6, events.size)
+        assertTrue(events[0] is AapEvent.HandshakeAck)
+        assertEquals(listOf("A3063"), (events[1] as AapEvent.MetadataUpdate).strings)
+        assertTrue((events[2] as AapEvent.PrimaryPodUpdate).isLeftPrimary)
+        val batEvent = events[3] as AapEvent.BatteryUpdate
+        assertEquals(90, batEvent.left?.level)
+        assertEquals(95, batEvent.right?.level)
+        assertEquals(70, batEvent.case?.level)
+        assertEquals(EarPlacement.IN_EAR, (events[4] as AapEvent.EarDetectionUpdate).primary)
+        val soundsEvent = events[5] as AapEvent.ControlSettingUpdate.CaseSoundsUpdate
+        assertTrue(soundsEvent.enabled)
+        assertEquals(0x01, soundsEvent.rawByte)
+    }
+
+    @Test
+    fun coalescedProximityKeysWithEmbeddedHeaderDoesNotFalseSplit() {
+        val irkWithHeader = ByteArray(16) { 0x11 }.apply {
+            this[2] = 0x04
+            this[3] = 0x00
+            this[4] = 0x04
+            this[5] = 0x00
+            this[6] = 0x04
+            this[7] = 0x00
+        }
+        val keysFrame = byteArrayOf(
+            0x04, 0x00, 0x04, 0x00, 0x31, 0x00, 0x01,
+            0x01, 0x00, 0x10, 0x00,
+        ) + irkWithHeader
+        val trailingMode = AapPackets.setListeningMode(ListeningMode.ANC)
+
+        val coalesced = keysFrame + trailingMode
+        assertTrue(AapPackets.containsHeaderOpcode(coalesced, 0x31))
+        val events = AapPackets.parseInboundFrames(coalesced)
+        assertEquals(2, events.size)
+        assertArrayEquals(irkWithHeader, (events[0] as AapEvent.ProximityKeysUpdate).irk)
+        assertEquals(
+            ListeningMode.ANC,
+            (events[1] as AapEvent.ControlSettingUpdate.Mode).listeningMode,
+        )
     }
 }

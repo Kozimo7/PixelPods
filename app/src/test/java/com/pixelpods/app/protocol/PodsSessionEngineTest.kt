@@ -386,17 +386,18 @@ class PodsSessionEngineTest {
     }
 
     @Test
-    fun disconnectClearsStaleAapTelemetryAndResetsLidState() {
+    fun disconnectRetainsCachedBatteriesAndSettlesLidAndPlacements() {
         val mixed = PodsTelemetry(
             status = ConnectionStatus.CONNECTED_AAP,
             l2capStrategy = "createInsecureL2capSocket(0x1001)",
-            leftBattery = BatteryReading(80, false, TelemetrySource.BLE_COARSE),
-            rightBattery = BatteryReading(83, false, TelemetrySource.AAP_EXACT),
+            leftBattery = BatteryReading(80, true, TelemetrySource.BLE_COARSE),
+            rightBattery = BatteryReading(83, true, TelemetrySource.AAP_EXACT),
             caseBattery = BatteryReading(75, false, TelemetrySource.AAP_EXACT),
-            leftPlacement = EarPlacement.IN_EAR,
+            leftPlacement = EarPlacement.IN_CASE,
             rightPlacement = EarPlacement.IN_EAR,
             lidState = CaseLidState.OPEN,
             hasProximityKeys = true,
+            aapCaseInContact = true,
         )
         assertEquals(TelemetrySource.AAP_EXACT, mixed.activeTelemetrySource)
 
@@ -407,13 +408,140 @@ class PodsSessionEngineTest {
         ).telemetry
         assertEquals(ConnectionStatus.DISCONNECTED, disconnected.status)
         assertNull(disconnected.l2capStrategy)
-        assertEquals(80, disconnected.leftBattery.level) // BLE_COARSE kept if present
-        assertNull(disconnected.rightBattery.level) // AAP_EXACT cleared
-        assertNull(disconnected.caseBattery.level) // AAP_EXACT case cleared on full disconnect
-        assertEquals(EarPlacement.UNKNOWN, disconnected.leftPlacement)
-        assertEquals(EarPlacement.UNKNOWN, disconnected.rightPlacement)
-        assertEquals(CaseLidState.UNKNOWN, disconnected.lidState)
+        assertEquals(80, disconnected.leftBattery.level)
+        assertFalse(disconnected.leftBattery.isCharging)
+        assertTrue(disconnected.leftBattery.isCached)
+        assertEquals(83, disconnected.rightBattery.level)
+        assertFalse(disconnected.rightBattery.isCharging)
+        assertTrue(disconnected.rightBattery.isCached)
+        assertEquals(75, disconnected.caseBattery.level)
+        assertTrue(disconnected.caseBattery.isCached)
+        assertFalse(disconnected.aapCaseInContact)
+        assertEquals(EarPlacement.IN_CASE, disconnected.leftPlacement)
+        assertEquals(EarPlacement.DISCONNECTED, disconnected.rightPlacement)
+        assertEquals(CaseLidState.CLOSED, disconnected.lidState)
+        assertTrue(disconnected.isTelemetryCached)
         assertTrue(disconnected.hasProximityKeys) // persisted keys stay marked loaded
+    }
+
+    @Test
+    fun liveAapCaseInContactBlocksBleOverwriteUntilCaseDropsContact() {
+        val connected = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            leftBattery = BatteryReading(90, false, TelemetrySource.AAP_EXACT),
+            rightBattery = BatteryReading(92, false, TelemetrySource.AAP_EXACT),
+        )
+        val afterAapCase = PodsSessionEngine.reduce(
+            current = connected,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = null,
+                    right = null,
+                    case = BatteryReading(66, false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        assertTrue(afterAapCase.aapCaseInContact)
+
+        val bleExactSnap = sampleSnapshot(
+            caseBattery = BatteryReading(72, true, TelemetrySource.BLE_EXACT),
+            isDecrypted = true,
+        )
+        val stillAap = PodsSessionEngine.reduce(
+            current = afterAapCase,
+            prefs = PodsPreferences(),
+            input = SessionInput.BleSnapshot(bleExactSnap, rssi = -48, isOwnerVerified = true),
+        ).telemetry
+        assertEquals(66, stillAap.caseBattery.level)
+        assertEquals(TelemetrySource.AAP_EXACT, stillAap.caseBattery.source)
+
+        // Once AAP reports case out-of-contact, verified BLE_EXACT may refresh case battery
+        val afterCaseDrop = PodsSessionEngine.reduce(
+            current = stillAap,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = null,
+                    right = null,
+                    case = BatteryReading(null, false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        assertFalse(afterCaseDrop.aapCaseInContact)
+
+        val bleUpdated = PodsSessionEngine.reduce(
+            current = afterCaseDrop,
+            prefs = PodsPreferences(),
+            input = SessionInput.BleSnapshot(bleExactSnap, rssi = -48, isOwnerVerified = true),
+        ).telemetry
+        assertEquals(72, bleUpdated.caseBattery.level)
+        assertEquals(TelemetrySource.BLE_EXACT, bleUpdated.caseBattery.source)
+        assertFalse(bleUpdated.caseBattery.isCached)
+    }
+
+    @Test
+    fun batteryBeforeEarDetectionInfersInCaseAndDisconnected() {
+        val base = PodsTelemetry(status = ConnectionStatus.CONNECTED_AAP)
+        val updated = PodsSessionEngine.reduce(
+            current = base,
+            prefs = PodsPreferences(),
+            input = SessionInput.InboundAapEvent(
+                AapEvent.BatteryUpdate(
+                    left = BatteryReading(82, isCharging = true, TelemetrySource.AAP_EXACT),
+                    right = BatteryReading(null, isCharging = false, TelemetrySource.AAP_EXACT),
+                    case = BatteryReading(70, isCharging = false, TelemetrySource.AAP_EXACT),
+                ),
+            ),
+        ).telemetry
+        assertEquals(EarPlacement.IN_CASE, updated.leftPlacement)
+        assertEquals(EarPlacement.DISCONNECTED, updated.rightPlacement)
+    }
+
+    @Test
+    fun caseSoundsPreferenceRelaysOnHandshakeAndLidOpen() {
+        val prefs = PodsPreferences(caseSoundsEnabled = false)
+        val connected = PodsTelemetry(
+            status = ConnectionStatus.CONNECTED_AAP,
+            lidState = CaseLidState.CLOSED,
+            hasProximityKeys = true,
+        )
+        val ack = PodsSessionEngine.reduce(
+            current = connected,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(AapEvent.HandshakeAck),
+        )
+        assertTrue(
+            ack.effects.any {
+                it is SessionEffect.SendAapPacket && it.description == "Sync Case Sounds (false)"
+            },
+        )
+
+        val lidOpen = PodsSessionEngine.reduce(
+            current = connected,
+            prefs = prefs,
+            input = SessionInput.BleSnapshot(
+                snapshot = sampleSnapshot(lidState = CaseLidState.OPEN),
+                rssi = -45,
+                isOwnerVerified = true,
+            ),
+        )
+        assertEquals(CaseLidState.OPEN, lidOpen.telemetry.lidState)
+        assertTrue(
+            lidOpen.effects.any {
+                it is SessionEffect.SendAapPacket && it.description == "Sync Case Sounds (false)"
+            },
+        )
+
+        val confirmed = PodsSessionEngine.reduce(
+            current = lidOpen.telemetry,
+            prefs = prefs,
+            input = SessionInput.InboundAapEvent(
+                AapEvent.ControlSettingUpdate.CaseSoundsUpdate(enabled = false, rawByte = 0x02),
+            ),
+        ).telemetry
+        assertTrue(confirmed.caseSoundsKnown)
+        assertFalse(confirmed.caseSoundsEnabled)
     }
 
     @Test

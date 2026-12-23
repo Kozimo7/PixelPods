@@ -200,7 +200,7 @@ class BleContinuityParserTest {
         val normalFrame = buildProximityFrame(
             status = 0x60,
             budsByte = 0x98,
-            caseByte = 0x46,
+            caseByte = 0x56, // primary (Left) + case charging, case=60%
             lidByte = 0x02,
             encryptedTail = tail,
         )
@@ -220,7 +220,7 @@ class BleContinuityParserTest {
         val flippedFrame = buildProximityFrame(
             status = 0x40,
             budsByte = 0x98,
-            caseByte = 0x46,
+            caseByte = 0x56, // primary (Right) + case charging, case=60%
             lidByte = 0x02,
             encryptedTail = tail,
         )
@@ -303,5 +303,91 @@ class BleContinuityParserTest {
         val wrongType = buildProximityFrame()
         wrongType[0] = 0x10
         assertNull(BleContinuityParser.parse(wrongType))
+    }
+
+    @Test
+    fun rejectsWrongKeyPlaintextThatAccidentallyLandsIn0To100Range() {
+        val encKey = ProximityCrypto.hexToBytes("3A9C8157E6447FF2FB8E07636C99E129")!!
+        // Random-looking bytes in 0..100 that diverge from coarse nibbles (80/90/60) or charge flags
+        val bogusPlaintext = ByteArray(16).apply {
+            this[1] = 22.toByte() // diverges from 80% by 58%
+            this[2] = 91.toByte()
+            this[3] = 61.toByte()
+        }
+        val frame = buildProximityFrame(
+            status = 0x24,
+            budsByte = 0x98,
+            caseByte = 0x06,
+            lidByte = 0x01,
+            encryptedTail = encryptTail(encKey, bogusPlaintext),
+        )
+        val snap = BleContinuityParser.parse(frame, encKey = encKey)!!
+        assertFalse(snap.isDecrypted)
+        assertEquals(TelemetrySource.BLE_COARSE, snap.leftBattery.source)
+        assertEquals(80, snap.leftBattery.level)
+
+        // Charge-flag mismatch also falls back to BLE_COARSE even when levels are close
+        val mismatchChargePlaintext = ByteArray(16).apply {
+            this[1] = (0x80 or 81).toByte() // claims charging, coarse says not charging
+            this[2] = 91.toByte()
+            this[3] = 62.toByte()
+        }
+        val frameChargeMismatch = buildProximityFrame(
+            status = 0x24,
+            budsByte = 0x98,
+            caseByte = 0x06,
+            lidByte = 0x01,
+            encryptedTail = encryptTail(encKey, mismatchChargePlaintext),
+        )
+        val snapMismatch = BleContinuityParser.parse(frameChargeMismatch, encKey = encKey)!!
+        assertFalse(snapMismatch.isDecrypted)
+        assertEquals(TelemetrySource.BLE_COARSE, snapMismatch.caseBattery.source)
+    }
+
+    @Test
+    fun deducesInCasePlacementFor100PercentNonChargingBud() {
+        // Normal (!isFlipped): this pod (Left) in case at 100%, NOT charging (caseByte=0x08)
+        val normalThisInCase = buildProximityFrame(
+            status = 0x60, // bit 6 (this pod in case) + bit 5 (Left primary)
+            budsByte = 0xAA, // both 100%
+            caseByte = 0x08, // no charging flags, case=80%
+            lidByte = 0x01,
+        )
+        val snap1 = BleContinuityParser.parse(normalThisInCase)!!
+        assertEquals(EarPlacement.IN_CASE, snap1.leftPlacement)
+        assertEquals(EarPlacement.OUT_OF_EAR, snap1.rightPlacement)
+
+        // Normal (!isFlipped): other pod (Right) in case at 100%, NOT charging
+        val normalOtherInCase = buildProximityFrame(
+            status = 0x32, // bit 5 (Left primary), bit 4 (one pod in case), bit 1 (Left in ear)
+            budsByte = 0xAA,
+            caseByte = 0x08,
+            lidByte = 0x01,
+        )
+        val snap2 = BleContinuityParser.parse(normalOtherInCase)!!
+        assertEquals(EarPlacement.IN_EAR, snap2.leftPlacement)
+        assertEquals(EarPlacement.IN_CASE, snap2.rightPlacement)
+
+        // Flipped (isFlipped): this pod (Right) in case at 100%, NOT charging
+        val flippedThisInCase = buildProximityFrame(
+            status = 0x40, // bit 6 (this pod in case), bit 5 clear (Right primary)
+            budsByte = 0xAA,
+            caseByte = 0x08,
+            lidByte = 0x01,
+        )
+        val snap3 = BleContinuityParser.parse(flippedThisInCase)!!
+        assertEquals(EarPlacement.OUT_OF_EAR, snap3.leftPlacement)
+        assertEquals(EarPlacement.IN_CASE, snap3.rightPlacement)
+
+        // Flipped (isFlipped): other pod (Left) in case at 100%, NOT charging
+        val flippedOtherInCase = buildProximityFrame(
+            status = 0x12, // bit 4 (one pod in case), bit 1 (Right in ear), bit 5 clear (Right primary)
+            budsByte = 0xAA,
+            caseByte = 0x08,
+            lidByte = 0x01,
+        )
+        val snap4 = BleContinuityParser.parse(flippedOtherInCase)!!
+        assertEquals(EarPlacement.IN_CASE, snap4.leftPlacement)
+        assertEquals(EarPlacement.IN_EAR, snap4.rightPlacement)
     }
 }
