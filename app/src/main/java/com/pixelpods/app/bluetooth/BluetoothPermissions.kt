@@ -6,12 +6,16 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 
 object BluetoothPermissions {
+    val requiredConnectPermissions: Array<String> = arrayOf(
+        Manifest.permission.BLUETOOTH_CONNECT,
+    )
+
     val requiredBluetoothPermissions: Array<String> = arrayOf(
         Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.BLUETOOTH_SCAN,
     )
 
-    val optionalNotificationPermission: String = Manifest.permission.POST_NOTIFICATIONS
+    fun requiredPermissions(): Array<String> = requiredBluetoothPermissions
 
     fun hasConnect(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
@@ -23,10 +27,6 @@ object BluetoothPermissions {
 
     fun hasAllBluetooth(context: Context): Boolean =
         hasConnect(context) && hasScan(context)
-
-    fun hasNotifications(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
 
     fun redactAddress(address: String?, isDebug: Boolean): String {
         if (address.isNullOrBlank()) return "unknown"

@@ -17,14 +17,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -52,12 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import android.content.Intent
-import android.provider.Settings
-import androidx.core.net.toUri
 import com.pixelpods.app.model.AutoResumeGrace
 import com.pixelpods.app.model.ConnectionStatus
 import com.pixelpods.app.model.ListeningMode
@@ -77,6 +76,7 @@ fun HomeScreen(
     onOpenControls: () -> Unit,
     onOpenAudioDevice: () -> Unit,
     onOpenProtocolLab: () -> Unit,
+    bottomPadding: Dp = 0.dp,
 ) {
     val telemetry = uiState.telemetry
     val prefs = uiState.preferences
@@ -84,6 +84,11 @@ fun HomeScreen(
     var showAutomationSheet by remember { mutableStateOf(false) }
 
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
+    val resolvedBottomPadding = if (bottomPadding > 0.dp) {
+        bottomPadding
+    } else {
+        navInsets.calculateBottomPadding()
+    }
 
     Scaffold(
         topBar = {
@@ -136,7 +141,7 @@ fun HomeScreen(
                 start = 16.dp,
                 top = 12.dp,
                 end = 16.dp,
-                bottom = 16.dp + navInsets.calculateBottomPadding(),
+                bottom = 16.dp + resolvedBottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -508,11 +513,9 @@ fun HomeScreen(
             autoPauseEnabled = prefs.autoPauseEnabled,
             autoResumeGrace = prefs.autoResumeGrace,
             autoConnectOnLidOpen = prefs.autoConnectOnLidOpen,
-            caseOpenPopupEnabled = prefs.caseOpenPopupEnabled,
             onAutoPauseChange = { onAction(PodsAction.SetAutoPause(it)) },
             onAutoResumeGraceChange = { onAction(PodsAction.SetAutoResumeGrace(it)) },
             onAutoConnectLidChange = { onAction(PodsAction.SetAutoConnectOnLidOpen(it)) },
-            onCaseOpenPopupChange = { onAction(PodsAction.SetCaseOpenPopup(it)) },
             onDismiss = { showAutomationSheet = false },
         )
     }
@@ -557,7 +560,7 @@ private fun SetupBanner(
             )
             Button(
                 onClick = if (hasBluetoothPermissions) onOpenProtocolLab else onRequestPermissions,
-                modifier = Modifier.height(48.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(if (hasBluetoothPermissions) "Choose in Protocol Lab" else "Grant Bluetooth Access")
             }
@@ -596,6 +599,7 @@ private fun ConnectPromptRow(
             TextButton(
                 onClick = onConnectNow,
                 enabled = status != ConnectionStatus.CONNECTING_L2CAP,
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Connect")
             }
@@ -653,20 +657,16 @@ private fun AutomationBottomSheet(
     autoPauseEnabled: Boolean,
     autoResumeGrace: AutoResumeGrace,
     autoConnectOnLidOpen: Boolean,
-    caseOpenPopupEnabled: Boolean,
     onAutoPauseChange: (Boolean) -> Unit,
     onAutoResumeGraceChange: (AutoResumeGrace) -> Unit,
     onAutoConnectLidChange: (Boolean) -> Unit,
-    onCaseOpenPopupChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val hasOverlayPermission = Settings.canDrawOverlays(context)
-
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -734,51 +734,6 @@ private fun AutomationBottomSheet(
                     )
                 },
             )
-            ListItem(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .toggleable(
-                        value = caseOpenPopupEnabled,
-                        role = Role.Switch,
-                        onValueChange = onCaseOpenPopupChange,
-                    ),
-                headlineContent = { Text("Case-open popup sheet") },
-                supportingContent = {
-                    Text(
-                        if (hasOverlayPermission) {
-                            "System overlay active when opening the case"
-                        } else {
-                            "Shows a heads-up notification unless overlay is enabled"
-                        },
-                    )
-                },
-                trailingContent = {
-                    Switch(
-                        checked = caseOpenPopupEnabled,
-                        onCheckedChange = null,
-                    )
-                },
-            )
-            if (caseOpenPopupEnabled && !hasOverlayPermission) {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    "package:${context.packageName}".toUri(),
-                                ),
-                            )
-                        }.onFailure {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-                            }
-                        }
-                    },
-                ) {
-                    Text("Enable overlay permission (optional)")
-                }
-            }
         }
     }
 }

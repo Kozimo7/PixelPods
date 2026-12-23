@@ -16,12 +16,29 @@ enum class EarPlacement(val label: String) {
     IN_EAR("In ear"),
     OUT_OF_EAR("Out"),
     IN_CASE("In case"),
+    DISCONNECTED("Offline"),
     UNKNOWN("Unknown"),
+}
+
+enum class CaseLidState(val label: String) {
+    OPEN("Open"),
+    CLOSED("Closed"),
+    NOT_IN_CASE("Empty"),
+    UNKNOWN("--"),
+}
+
+enum class CaseOccupancy(val label: String) {
+    EMPTY("Empty"),
+    LEFT_ONLY("L in case"),
+    RIGHT_ONLY("R in case"),
+    BOTH("L & R in case"),
+    UNKNOWN("--"),
 }
 
 enum class TelemetrySource(val label: String) {
     NONE("No telemetry"),
     BLE_COARSE("BLE 10%"),
+    BLE_EXACT("BLE 1%"),
     AAP_EXACT("AAP 1%"),
 }
 
@@ -96,12 +113,6 @@ enum class FindBudsTarget(val label: String) {
     BOTH("Both"),
 }
 
-enum class BatteryComponent(val label: String) {
-    LEFT("Left AirPod"),
-    RIGHT("Right AirPod"),
-    CASE("Charging Case"),
-}
-
 data class BatteryReading(
     val level: Int? = null,
     val isCharging: Boolean = false,
@@ -162,7 +173,13 @@ data class PodsTelemetry(
     val leftPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val rightPlacement: EarPlacement = EarPlacement.UNKNOWN,
     val isPrimaryLeft: Boolean = true,
-    val isLidOpen: Boolean = false,
+    val hasAuthoritativePrimaryPod: Boolean = false,
+    val rawPrimaryPlacement: EarPlacement? = null,
+    val rawSecondaryPlacement: EarPlacement? = null,
+    val hasLrMismatchHint: Boolean = false,
+    val lidState: CaseLidState = CaseLidState.UNKNOWN,
+    val hasProximityKeys: Boolean = false,
+    val isOwnerBleVerified: Boolean = false,
     val listeningMode: ListeningMode = ListeningMode.OFF,
     val adaptiveNoiseLevel: Int = 50,
     val oneBudAncEnabled: Boolean = true,
@@ -182,9 +199,74 @@ data class PodsTelemetry(
     val micMode: MicMode = MicMode.AUTOMATIC,
     val toneVolume: Int = 100,
     val caseSoundsEnabled: Boolean = true,
+    val hardwareEqEnabled: Boolean = false,
+    val hardwareEqLow: Int = 50,
+    val hardwareEqMid: Int = 50,
+    val hardwareEqHigh: Int = 50,
     val activeFindSoundTarget: FindBudsTarget? = null,
     val findSoundNotice: String? = null,
 ) {
+    val isLidOpen: Boolean
+        get() = lidState == CaseLidState.OPEN
+
+    val caseOccupancy: CaseOccupancy
+        get() {
+            val leftInCase = leftPlacement == EarPlacement.IN_CASE
+            val rightInCase = rightPlacement == EarPlacement.IN_CASE
+            val leftOut = leftPlacement == EarPlacement.IN_EAR || leftPlacement == EarPlacement.OUT_OF_EAR
+            val rightOut = rightPlacement == EarPlacement.IN_EAR || rightPlacement == EarPlacement.OUT_OF_EAR
+            return when {
+                leftInCase && rightInCase -> CaseOccupancy.BOTH
+                leftInCase -> CaseOccupancy.LEFT_ONLY
+                rightInCase -> CaseOccupancy.RIGHT_ONLY
+                leftOut && rightOut -> CaseOccupancy.EMPTY
+                lidState == CaseLidState.NOT_IN_CASE -> CaseOccupancy.EMPTY
+                else -> CaseOccupancy.UNKNOWN
+            }
+        }
+
+    val caseStatusLabel: String
+        get() = when (lidState) {
+            CaseLidState.OPEN -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "Open · L & R"
+                CaseOccupancy.LEFT_ONLY -> "Open · L in"
+                CaseOccupancy.RIGHT_ONLY -> "Open · R in"
+                CaseOccupancy.EMPTY -> "Open · Empty"
+                CaseOccupancy.UNKNOWN -> "Open"
+            }
+            CaseLidState.CLOSED -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "Closed · L & R"
+                CaseOccupancy.LEFT_ONLY -> "Closed · L in"
+                CaseOccupancy.RIGHT_ONLY -> "Closed · R in"
+                CaseOccupancy.EMPTY -> "Closed · Empty"
+                CaseOccupancy.UNKNOWN -> "Closed"
+            }
+            CaseLidState.NOT_IN_CASE -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "L & R in case"
+                CaseOccupancy.LEFT_ONLY -> "L in case"
+                CaseOccupancy.RIGHT_ONLY -> "R in case"
+                CaseOccupancy.EMPTY, CaseOccupancy.UNKNOWN -> "Empty"
+            }
+            CaseLidState.UNKNOWN -> caseOccupancy.label
+        }
+
+    val caseStatusSpokenLabel: String
+        get() {
+            val occupancySpoken = when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "left and right in case"
+                CaseOccupancy.LEFT_ONLY -> "left in case"
+                CaseOccupancy.RIGHT_ONLY -> "right in case"
+                CaseOccupancy.EMPTY -> "empty"
+                CaseOccupancy.UNKNOWN -> null
+            }
+            return when (lidState) {
+                CaseLidState.OPEN -> occupancySpoken?.let { "Lid open, $it" } ?: "Lid open"
+                CaseLidState.CLOSED -> occupancySpoken?.let { "Lid closed, $it" } ?: "Lid closed"
+                CaseLidState.NOT_IN_CASE -> occupancySpoken?.replaceFirstChar(Char::uppercase) ?: "Empty"
+                CaseLidState.UNKNOWN -> occupancySpoken?.replaceFirstChar(Char::uppercase) ?: "Unknown"
+            }
+        }
+
     val isAapConnected: Boolean
         get() = status == ConnectionStatus.CONNECTED_AAP
 
@@ -193,6 +275,7 @@ data class PodsTelemetry(
             val sources = listOf(leftBattery.source, rightBattery.source, caseBattery.source)
             return when {
                 TelemetrySource.AAP_EXACT in sources -> TelemetrySource.AAP_EXACT
+                TelemetrySource.BLE_EXACT in sources -> TelemetrySource.BLE_EXACT
                 TelemetrySource.BLE_COARSE in sources -> TelemetrySource.BLE_COARSE
                 else -> TelemetrySource.NONE
             }
@@ -206,8 +289,7 @@ data class PodsPreferences(
     val autoPauseEnabled: Boolean = true,
     val autoResumeGrace: AutoResumeGrace = AutoResumeGrace.SEC_60,
     val autoConnectOnLidOpen: Boolean = true,
-    val lowBatteryAlertsEnabled: Boolean = true,
-    val caseOpenPopupEnabled: Boolean = true,
+    val swapLeftRightTelemetry: Boolean = false,
 )
 
 data class PodsUiState(
@@ -216,6 +298,7 @@ data class PodsUiState(
     val bondedDevices: List<BondedDeviceSummary> = emptyList(),
     val telemetry: PodsTelemetry = PodsTelemetry(),
     val preferences: PodsPreferences = PodsPreferences(),
+    val eq: EqUiState = EqUiState(),
 ) {
     val displayDeviceName: String
         get() = preferences.associatedName?.takeIf { it.isNotBlank() } ?: telemetry.model.displayName
@@ -235,7 +318,6 @@ sealed interface PodsAction {
     data class SetAutoPause(val enabled: Boolean) : PodsAction
     data class SetAutoResumeGrace(val grace: AutoResumeGrace) : PodsAction
     data class SetAutoConnectOnLidOpen(val enabled: Boolean) : PodsAction
-    data class SetCaseOpenPopup(val enabled: Boolean) : PodsAction
     data class SetPressHoldModes(val modes: Set<ListeningMode>) : PodsAction
     data class SetSwipeVolume(val enabled: Boolean) : PodsAction
     data class SetPressSpeed(val speed: PressSpeed) : PodsAction
@@ -244,7 +326,6 @@ sealed interface PodsAction {
     data class SetMicMode(val mode: MicMode) : PodsAction
     data class SetToneVolume(val level: Int) : PodsAction
     data class SetCaseSounds(val enabled: Boolean) : PodsAction
-    data class SetLowBatteryAlerts(val enabled: Boolean) : PodsAction
     data class RenameAirPods(val newName: String) : PodsAction
     data class PlayFindSound(val target: FindBudsTarget) : PodsAction
     data object StopFindSound : PodsAction

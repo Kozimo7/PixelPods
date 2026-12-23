@@ -21,10 +21,17 @@ android {
         versionName = "0.1.0"
     }
 
+    androidResources {
+        localeFilters += listOf("en")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            vcsInfo {
+                include = false
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -49,7 +56,20 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/**/LICENSE.txt",
+                "/META-INF/*.version",
+                "/kotlin/*.kotlin_builtins",
+                "/kotlin/**/*.kotlin_builtins",
+                "/DebugProbesKt.bin",
+            )
+        }
+        jniLibs {
+            excludes += "**/libandroidx.graphics.path.so"
+        }
+        dex {
+            useLegacyPackaging = false
         }
     }
 }
@@ -59,15 +79,12 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.navigation.compose)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.glance.appwidget)
-    implementation(libs.androidx.glance.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.tooling.preview)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.hiddenapibypass)
@@ -89,6 +106,11 @@ abstract class VerifyMergedManifestTask : DefaultTask() {
             "android.permission.READ_PHONE_STATE",
             "android.permission.CALL_PHONE",
             "android.permission.READ_CALL_LOG",
+            "android.permission.WAKE_LOCK",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.SYSTEM_ALERT_WINDOW",
         )
         val foundForbidden = forbidden.filter { text.contains(it) }
         if (foundForbidden.isNotEmpty()) {

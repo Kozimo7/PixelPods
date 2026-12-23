@@ -5,17 +5,9 @@
 -keepclassmembers class android.bluetooth.BluetoothSocket { *; }
 -keepclassmembers class android.bluetooth.BluetoothDevice { *; }
 
-# R8 full-mode fixes for transitive Glance 1.1.1 -> WorkManager 2.7.1 -> Room 2.2.5
-# whose bundled consumer ProGuard rules omit <init>(), stripping reflective constructors.
--keep class * extends androidx.room.RoomDatabase {
-    <init>();
+# Strip verbose, debug, and info log calls in release builds (retain w/e)
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
 }
--keep class * extends androidx.work.InputMerger {
-    <init>();
-}
--keep public class * extends androidx.glance.appwidget.action.ActionCallback {
-    <init>();
-}
-
-# Keep GlanceAppWidget canonical class name stable across upgrades (persisted by GlanceAppWidgetManager)
--keepnames class com.pixelpods.app.widget.PixelPodsWidget

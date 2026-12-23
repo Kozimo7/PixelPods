@@ -2,6 +2,7 @@ package com.pixelpods.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,11 +16,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -28,6 +31,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,10 +40,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,11 +53,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.BuildConfig
 import com.pixelpods.app.bluetooth.BluetoothPermissions
+import com.pixelpods.app.model.EqAction
 import com.pixelpods.app.model.ListeningMode
 import com.pixelpods.app.model.LogDirection
 import com.pixelpods.app.model.PodsAction
@@ -68,8 +79,10 @@ fun ProtocolLabScreen(
     onBack: () -> Unit,
     onRefreshDevices: () -> Unit,
     onAction: (PodsAction) -> Unit,
+    onEqAction: (EqAction) -> Unit,
     onAssociateCdm: (address: String) -> Unit,
     copyableLogs: () -> String,
+    onSetLabVisible: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -77,6 +90,11 @@ fun ProtocolLabScreen(
     val telemetry = uiState.telemetry
     val prefs = uiState.preferences
     var rawHexInput by remember { mutableStateOf("04 00 04 00 09 00 34 01 00 00 00") }
+
+    DisposableEffect(Unit) {
+        onSetLabVisible(true)
+        onDispose { onSetLabVisible(false) }
+    }
 
     val navInsets = WindowInsets.navigationBars.asPaddingValues()
 
@@ -102,7 +120,13 @@ fun ProtocolLabScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -121,34 +145,113 @@ fun ProtocolLabScreen(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "Transport Telemetry",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        TelemetryRow("Status", telemetry.status.label)
-                        TelemetryRow("L2CAP Strategy", telemetry.l2capStrategy ?: "Not connected")
-                        TelemetryRow("HiddenApiBypass", telemetry.hiddenApiBypassStatus)
-                        TelemetryRow("BLE Model ID", telemetry.detectedBleModelHex ?: "--")
-                        TelemetryRow("BLE Bytes [5..8]", telemetry.bleRawStatusBytesHex ?: "--")
-                        TelemetryRow("Primary Bud", if (telemetry.isPrimaryLeft) "Left" else "Right")
-                        TelemetryRow("Android 17 CDM", if (uiState.isCdmAssociated) "Associated" else "Not associated")
-                        if (telemetry.metadataStrings.isNotEmpty()) {
-                            TelemetryRow("Metadata (0x1D)", telemetry.metadataStrings.joinToString(" · "))
-                        }
-                        telemetry.lastError?.let { error ->
-                            Spacer(modifier = Modifier.height(4.dp))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Text(
-                                text = error,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                text = "Transport Telemetry",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            TelemetryRow("Status", telemetry.status.label)
+                            TelemetryRow("L2CAP Strategy", telemetry.l2capStrategy ?: "Not connected")
+                            TelemetryRow("HiddenApiBypass", telemetry.hiddenApiBypassStatus)
+                            TelemetryRow("BLE Model ID", telemetry.detectedBleModelHex ?: "--")
+                            TelemetryRow("BLE Bytes [5..8]", telemetry.bleRawStatusBytesHex ?: "--")
+                            TelemetryRow("Case Lid", telemetry.lidState.label)
+                            TelemetryRow(
+                                "Proximity Keys",
+                                if (telemetry.hasProximityKeys) {
+                                    if (telemetry.isOwnerBleVerified) "Active (Verified)" else "Active"
+                                } else {
+                                    "Pending"
+                                },
+                            )
+                            TelemetryRow(
+                                "Primary Bud",
+                                buildString {
+                                    append(if (telemetry.isPrimaryLeft) "Left" else "Right")
+                                    if (prefs.swapLeftRightTelemetry) append(" (Swapped)")
+                                },
+                            )
+                            TelemetryRow(
+                                "Hardware EQ (0x63)",
+                                if (telemetry.hardwareEqEnabled) {
+                                    "On (${telemetry.hardwareEqLow}/${telemetry.hardwareEqMid}/${telemetry.hardwareEqHigh})"
+                                } else {
+                                    "Off"
+                                },
+                            )
+                            TelemetryRow("Android 17 CDM", if (uiState.isCdmAssociated) "Associated" else "Not associated")
+                            if (telemetry.metadataStrings.isNotEmpty()) {
+                                TelemetryRow("Metadata (0x1D)", telemetry.metadataStrings.joinToString(" · "))
+                            }
+                            telemetry.lastError?.let { error ->
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+
+                        if (telemetry.hasLrMismatchHint) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = PixelPodsIcons.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Left/Right charging & in-ear mismatch detected — check Protocol Lab log or toggle Swap L/R below.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                             )
                         }
+
+                        ListItem(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                .toggleable(
+                                    value = prefs.swapLeftRightTelemetry,
+                                    role = Role.Switch,
+                                    onValueChange = {
+                                        onEqAction(EqAction.SetSwapLeftRightTelemetry(it))
+                                    },
+                                ),
+                            headlineContent = { Text("Swap Left / Right telemetry") },
+                            supportingContent = {
+                                Text("Calibration override if firmware reverses Left & Right buds")
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = prefs.swapLeftRightTelemetry,
+                                    onCheckedChange = null,
+                                )
+                            },
+                            colors = ListItemDefaults.colors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ),
+                        )
                     }
                 }
             }
@@ -413,6 +516,8 @@ private fun TelemetryRow(label: String, value: String) {
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }

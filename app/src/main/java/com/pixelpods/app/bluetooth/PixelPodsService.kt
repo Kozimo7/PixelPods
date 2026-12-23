@@ -3,7 +3,6 @@ package com.pixelpods.app.bluetooth
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -13,25 +12,23 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.provider.Settings
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
-import com.pixelpods.app.MainActivity
 import com.pixelpods.app.PixelPodsApp
 import com.pixelpods.app.R
 import com.pixelpods.app.model.BatteryReading
 import com.pixelpods.app.model.ConnectionStatus
-import com.pixelpods.app.model.HeadphoneCapabilities
 import com.pixelpods.app.model.ListeningMode
-import com.pixelpods.app.model.PodsAction
 import com.pixelpods.app.model.PodsUiState
-import com.pixelpods.app.ui.CaseOpenSheetActivity
 import com.pixelpods.app.widget.PixelPodsWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -40,17 +37,34 @@ class PixelPodsService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateJob: Job? = null
-    private var alertJob: Job? = null
-    private var caseOpenJob: Job? = null
+    private var scanPolicyJob: Job? = null
+    private var burstStepDownJob: Job? = null
+    private var idleStopJob: Job? = null
     private var bleScanner: BleContinuityScanner? = null
 
     @Volatile
     private var foregroundStarted = false
 
-    private val btReceiver = object : BroadcastReceiver() {
+    @Volatile
+    private var isScreenInteractive = true
+
+    private val btAndScreenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val repo = (application as PixelPodsApp).repository
             when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenInteractive = true
+                    updateBleScanPolicy(triggerBurst = true)
+                }
+
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    burstStepDownJob?.cancel()
+                    burstStepDownJob = null
+                    bleScanner?.stop()
+                    BleContinuityScanner.stopPendingIntentScan(this@PixelPodsService)
+                }
+
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     val transport = intent.getIntExtra(
                         BluetoothDevice.EXTRA_TRANSPORT,
@@ -62,6 +76,8 @@ class PixelPodsService : Service() {
                         BluetoothDevice::class.java,
                     )
                     repo.onAclConnected(device)
+                    updateBleScanPolicy(triggerBurst = true)
+                    evaluateServiceLifecycle()
                 }
 
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
@@ -75,6 +91,7 @@ class PixelPodsService : Service() {
                         BluetoothDevice::class.java,
                     )
                     repo.onAclDisconnected(device)
+                    evaluateServiceLifecycle()
                 }
 
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
@@ -82,14 +99,17 @@ class PixelPodsService : Service() {
                     when (btState) {
                         BluetoothAdapter.STATE_OFF,
                         BluetoothAdapter.STATE_TURNING_OFF,
-                        -> bleScanner?.onBluetoothStateChanged(enabled = false)
+                        -> {
+                            burstStepDownJob?.cancel()
+                            burstStepDownJob = null
+                            bleScanner?.onBluetoothStateChanged(enabled = false)
+                            BleContinuityScanner.stopPendingIntentScan(this@PixelPodsService)
+                            stopSelfCleanly(handoffToPendingIntent = false)
+                        }
 
                         BluetoothAdapter.STATE_ON -> {
-                            val aapConnected = repo.uiState.value.telemetry.isAapConnected
-                            if (!aapConnected) {
-                                bleScanner?.onBluetoothStateChanged(enabled = true, lowPower = true)
-                            }
                             repo.refreshBondedDevices()
+                            updateBleScanPolicy(triggerBurst = true)
                         }
                     }
                 }
@@ -99,47 +119,44 @@ class PixelPodsService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
-        registerBluetoothReceiver()
+        isRunning = true
+        isScreenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        ensureSilentForegroundChannel(this)
+        registerReceivers()
 
         val repo = (application as PixelPodsApp).repository
-        bleScanner = BleContinuityScanner(this) { snapshot, rssi, hex ->
-            repo.onBleSnapshot(snapshot, rssi, hex)
+        bleScanner = BleContinuityScanner(this) { address, data, rssi ->
+            scope.launch {
+                repo.onBleScanResult(address, data, rssi)
+            }
         }
 
         stateJob = scope.launch {
             repo.uiState
-                .map { state -> NotificationProjection.from(state) }
+                .map { state -> SurfaceSyncProjection.from(state) }
                 .distinctUntilChanged()
-                .collectLatest { proj ->
-                    if (proj.isAapConnected) {
-                        bleScanner?.stop()
-                    } else if (BluetoothPermissions.hasScan(this@PixelPodsService)) {
-                        bleScanner?.start(lowPower = true)
-                    }
-
+                .collectLatest {
                     PixelPodsTileService.requestUpdate(this@PixelPodsService)
                     PixelPodsWidget.requestUpdate(this@PixelPodsService)
-
-                    if (foregroundStarted && BluetoothPermissions.hasConnect(this@PixelPodsService)) {
-                        getSystemService(NotificationManager::class.java)
-                            ?.notify(NOTIFICATION_ID, buildNotification(proj))
-                    }
+                    evaluateServiceLifecycle()
                 }
         }
 
-        alertJob = scope.launch {
-            repo.lowBatteryAlerts.collect { alert ->
-                if (BluetoothPermissions.hasNotifications(this@PixelPodsService)) {
-                    postLowBatteryNotification(alert)
+        scanPolicyJob = scope.launch {
+            var previousForeground = repo.isAppForeground.value
+            combine(
+                repo.uiState.map { ScanPolicyProjection.from(it) }.distinctUntilChanged(),
+                repo.isAppForeground,
+            ) { scanProj, isForeground ->
+                scanProj to isForeground
+            }
+                .distinctUntilChanged()
+                .collect { (_, isForeground) ->
+                    val enteredForeground = !previousForeground && isForeground
+                    previousForeground = isForeground
+                    updateBleScanPolicy(triggerBurst = enteredForeground)
+                    evaluateServiceLifecycle()
                 }
-            }
-        }
-
-        caseOpenJob = scope.launch {
-            repo.caseOpenEvents.collect {
-                handleCaseOpenEvent(repo.uiState.value)
-            }
         }
     }
 
@@ -149,241 +166,172 @@ class PixelPodsService : Service() {
             return START_NOT_STICKY
         }
 
-        val repo = (application as PixelPodsApp).repository
-        if (intent?.action == ACTION_SET_LISTENING_MODE) {
-            val modeByte = intent.getByteExtra(EXTRA_MODE_BYTE, 0)
-            ListeningMode.fromAapByte(modeByte)?.let { mode ->
-                repo.dispatch(PodsAction.SetListeningMode(mode))
+        if (!foregroundStarted) {
+            try {
+                startForeground(
+                    FOREGROUND_ID,
+                    buildMinimalForegroundNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+                foregroundStarted = true
+            } catch (_: IllegalStateException) {
+                stopSelf()
+                return START_NOT_STICKY
+            } catch (_: SecurityException) {
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
 
-        val projection = NotificationProjection.from(repo.uiState.value)
-
-        if (foregroundStarted && intent?.action == ACTION_SET_LISTENING_MODE) {
-            getSystemService(NotificationManager::class.java)
-                ?.notify(NOTIFICATION_ID, buildNotification(projection))
-            return START_NOT_STICKY
-        }
-
-        try {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(projection),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-            foregroundStarted = true
-        } catch (_: IllegalStateException) {
-            stopSelf()
-            return START_NOT_STICKY
-        } catch (_: SecurityException) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (!projection.isAapConnected) {
-            bleScanner?.start(lowPower = true)
-        }
+        updateBleScanPolicy(triggerBurst = true)
+        evaluateServiceLifecycle()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
         foregroundStarted = false
         stateJob?.cancel()
-        alertJob?.cancel()
-        caseOpenJob?.cancel()
+        scanPolicyJob?.cancel()
+        burstStepDownJob?.cancel()
+        idleStopJob?.cancel()
         bleScanner?.stop()
-        runCatching { unregisterReceiver(btReceiver) }
+        runCatching { unregisterReceiver(btAndScreenReceiver) }
         scope.cancel()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun registerBluetoothReceiver() {
+    private fun registerReceivers() {
         val filter = IntentFilter().apply {
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
-        registerReceiver(btReceiver, filter, RECEIVER_EXPORTED)
+        registerReceiver(btAndScreenReceiver, filter, RECEIVER_EXPORTED)
     }
 
-    private fun ensureChannel() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            val statusChannel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = getString(R.string.notification_channel_desc)
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(statusChannel)
-        }
-        if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
-            val alertChannel = NotificationChannel(
-                ALERT_CHANNEL_ID,
-                getString(R.string.alert_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = getString(R.string.alert_channel_desc)
-            }
-            manager.createNotificationChannel(alertChannel)
-        }
-        if (manager.getNotificationChannel(CASE_OPEN_CHANNEL_ID) == null) {
-            val caseOpenChannel = NotificationChannel(
-                CASE_OPEN_CHANNEL_ID,
-                getString(R.string.case_open_channel_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = getString(R.string.case_open_channel_desc)
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(caseOpenChannel)
-        }
+    private fun shouldScanBle(state: PodsUiState, isAppForeground: Boolean): Boolean {
+        if (!BluetoothPermissions.hasScan(this)) return false
+        if (!isScreenInteractive && !isAppForeground) return false
+        val prefs = state.preferences
+        // Keep BLE scanning while foregrounded or when lid-open auto-connect / disconnected discovery needs it.
+        return isAppForeground ||
+            prefs.autoConnectOnLidOpen ||
+            !state.telemetry.isAapConnected
     }
 
-    private fun handleCaseOpenEvent(state: PodsUiState) {
-        val sheetIntent = Intent(this, CaseOpenSheetActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        if (Settings.canDrawOverlays(this)) {
-            runCatching { startActivity(sheetIntent) }
+    private fun updateBleScanPolicy(triggerBurst: Boolean) {
+        val repo = (application as PixelPodsApp).repository
+        val state = repo.uiState.value
+        val isForeground = repo.isAppForeground.value
+
+        if (!shouldScanBle(state, isForeground)) {
+            burstStepDownJob?.cancel()
+            burstStepDownJob = null
+            bleScanner?.stop()
+            BleContinuityScanner.stopPendingIntentScan(this)
             return
         }
 
-        if (!BluetoothPermissions.hasNotifications(this)) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val pending = PendingIntent.getActivity(
-            this,
-            30,
-            sheetIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val t = state.telemetry
-        val left = t.leftBattery.clampedLevel?.let { "L $it%" } ?: "L --"
-        val right = t.rightBattery.clampedLevel?.let { "R $it%" } ?: "R --"
-        val casePct = t.caseBattery.clampedLevel?.let { "Case $it%" } ?: "Case --"
-        val notification = NotificationCompat.Builder(this, CASE_OPEN_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_pixelpods)
-            .setContentTitle("${state.displayDeviceName} ready")
-            .setContentText("$left  ·  $right  ·  $casePct")
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .setTimeoutAfter(12_000L)
-            .build()
-        manager.notify(CASE_OPEN_NOTIFICATION_ID, notification)
+        if (triggerBurst) {
+            bleScanner?.start(lowPower = false)
+            burstStepDownJob?.cancel()
+            burstStepDownJob = scope.launch {
+                delay(BALANCED_BURST_MS)
+                val latestState = repo.uiState.value
+                val latestFg = repo.isAppForeground.value
+                if (shouldScanBle(latestState, latestFg)) {
+                    bleScanner?.start(lowPower = true)
+                }
+            }
+        } else if (burstStepDownJob?.isActive != true) {
+            bleScanner?.start(lowPower = true)
+        }
     }
 
-    private fun postLowBatteryNotification(alert: com.pixelpods.app.protocol.LowBatteryAlert) {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    private fun evaluateServiceLifecycle() {
+        val repo = (application as PixelPodsApp).repository
+        val state = repo.uiState.value
+        val isForeground = repo.isAppForeground.value
+        val status = state.telemetry.status
+        val isConnectingOrConnected = status == ConnectionStatus.CONNECTED_AAP ||
+            status == ConnectionStatus.CONNECTING_L2CAP
+
+        if (isConnectingOrConnected || isForeground) {
+            idleStopJob?.cancel()
+            idleStopJob = null
+            return
         }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            10 + alert.component.ordinal,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_pixelpods)
-            .setContentTitle("${alert.component.label} battery low")
-            .setContentText("${alert.level}% remaining")
-            .setContentIntent(contentIntent)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(ALERT_NOTIFICATION_BASE_ID + alert.component.ordinal, notification)
+
+        if (idleStopJob?.isActive == true) return
+        idleStopJob = scope.launch {
+            delay(IDLE_STOP_GRACE_MS)
+            val latestState = repo.uiState.value
+            val latestFg = repo.isAppForeground.value
+            val latestStatus = latestState.telemetry.status
+            val activeConnection = latestStatus == ConnectionStatus.CONNECTED_AAP ||
+                latestStatus == ConnectionStatus.CONNECTING_L2CAP
+            if (!activeConnection && !latestFg) {
+                stopSelfCleanly(handoffToPendingIntent = true)
+            }
+        }
     }
 
-    private fun buildNotification(proj: NotificationProjection): Notification {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun stopSelfCleanly(handoffToPendingIntent: Boolean) {
+        idleStopJob?.cancel()
+        idleStopJob = null
+        burstStepDownJob?.cancel()
+        burstStepDownJob = null
+        bleScanner?.stop()
 
-        val title = if (proj.isAapConnected) {
-            "${proj.deviceName} · ${proj.listeningMode.label}"
+        val repo = (application as PixelPodsApp).repository
+        val prefs = repo.uiState.value.preferences
+        val wantsIdleBleWatch = handoffToPendingIntent &&
+            prefs.autoConnectOnLidOpen &&
+            BluetoothPermissions.hasScan(this)
+
+        if (wantsIdleBleWatch) {
+            BleContinuityScanner.startPendingIntentScan(this)
         } else {
-            "${proj.deviceName} · ${proj.status.label}"
+            BleContinuityScanner.stopPendingIntentScan(this)
         }
 
-        val left = proj.left.clampedLevel?.let { "L $it%" } ?: "L --"
-        val right = proj.right.clampedLevel?.let { "R $it%" } ?: "R --"
-        val casePct = proj.case.clampedLevel?.let { "Case $it%" } ?: "Case --"
+        if (foregroundStarted) {
+            foregroundStarted = false
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        }
+        stopSelf()
+    }
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildMinimalForegroundNotification(): Notification =
+        NotificationCompat.Builder(this, LINK_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_pixelpods)
-            .setContentTitle(title)
-            .setContentText("$left  ·  $right  ·  $casePct")
-            .setContentIntent(contentIntent)
+            .setContentTitle(getString(R.string.app_name))
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .build()
 
-        if (proj.isAapConnected) {
-            val actionModes = quickActionModes(proj.listeningMode, proj.capabilities)
-            actionModes.forEach { mode ->
-                val actionLabel = when (mode) {
-                    ListeningMode.ANC -> "ANC"
-                    ListeningMode.TRANSPARENCY -> "Transparent"
-                    ListeningMode.ADAPTIVE -> "Adaptive"
-                    ListeningMode.OFF -> "Off"
-                }
-                val actionIntent = Intent(this, PixelPodsService::class.java).apply {
-                    action = ACTION_SET_LISTENING_MODE
-                    putExtra(EXTRA_MODE_BYTE, mode.aapByte)
-                }
-                val pending = PendingIntent.getService(
-                    this,
-                    mode.aapByte.toInt(),
-                    actionIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(0, actionLabel, pending)
-            }
-        }
-
-        return builder.build()
-    }
-
-    private fun quickActionModes(
-        current: ListeningMode,
-        caps: HeadphoneCapabilities,
-    ): List<ListeningMode> {
-        val candidates = buildList {
-            if (caps.supportsAnc) add(ListeningMode.ANC)
-            if (caps.supportsTransparency) add(ListeningMode.TRANSPARENCY)
-            if (caps.supportsAdaptiveAudio) add(ListeningMode.ADAPTIVE)
-            add(ListeningMode.OFF)
-        }
-        val filtered = candidates.filter { it != current }
-        return if (filtered.size <= 3) filtered else filtered.take(3)
-    }
-
-    private data class NotificationProjection(
+    private data class SurfaceSyncProjection(
         val deviceName: String,
         val status: ConnectionStatus,
         val isAapConnected: Boolean,
         val listeningMode: ListeningMode,
-        val capabilities: HeadphoneCapabilities,
         val left: BatteryReading,
         val right: BatteryReading,
         val case: BatteryReading,
     ) {
         companion object {
-            fun from(state: PodsUiState): NotificationProjection = NotificationProjection(
+            fun from(state: PodsUiState): SurfaceSyncProjection = SurfaceSyncProjection(
                 deviceName = state.displayDeviceName,
                 status = state.telemetry.status,
                 isAapConnected = state.telemetry.isAapConnected,
                 listeningMode = state.telemetry.listeningMode,
-                capabilities = state.telemetry.model.capabilities,
                 left = state.telemetry.leftBattery,
                 right = state.telemetry.rightBattery,
                 case = state.telemetry.caseBattery,
@@ -391,21 +339,59 @@ class PixelPodsService : Service() {
         }
     }
 
+    private data class ScanPolicyProjection(
+        val isAapConnected: Boolean,
+        val autoConnectOnLidOpen: Boolean,
+    ) {
+        companion object {
+            fun from(state: PodsUiState): ScanPolicyProjection = ScanPolicyProjection(
+                isAapConnected = state.telemetry.isAapConnected,
+                autoConnectOnLidOpen = state.preferences.autoConnectOnLidOpen,
+            )
+        }
+    }
+
     companion object {
-        private const val CHANNEL_ID = "pixelpods_status"
-        private const val ALERT_CHANNEL_ID = "pixelpods_alerts"
-        private const val CASE_OPEN_CHANNEL_ID = "pixelpods_case_open"
-        private const val NOTIFICATION_ID = 1001
-        private const val ALERT_NOTIFICATION_BASE_ID = 2000
-        private const val CASE_OPEN_NOTIFICATION_ID = 3001
-        private const val ACTION_SET_LISTENING_MODE = "com.pixelpods.app.action.SET_LISTENING_MODE"
-        private const val EXTRA_MODE_BYTE = "mode_byte"
+        private const val LINK_CHANNEL_ID = "pixelpods_link"
+        private val LEGACY_CHANNEL_IDS = listOf(
+            "pixelpods_alerts",
+            "pixelpods_case_open",
+            "pixelpods_status",
+        )
+        private const val FOREGROUND_ID = 1001
+        private const val BALANCED_BURST_MS = 8_000L
+        private const val IDLE_STOP_GRACE_MS = 12_000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         fun startIfPermitted(context: Context) {
             if (!BluetoothPermissions.hasConnect(context)) return
             val intent = Intent(context, PixelPodsService::class.java)
             runCatching {
                 context.startForegroundService(intent)
+            }
+        }
+
+        private fun ensureSilentForegroundChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            LEGACY_CHANNEL_IDS.forEach { legacyId ->
+                runCatching { manager.deleteNotificationChannel(legacyId) }
+            }
+            if (manager.getNotificationChannel(LINK_CHANNEL_ID) == null) {
+                val linkChannel = NotificationChannel(
+                    LINK_CHANNEL_ID,
+                    context.getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_MIN,
+                ).apply {
+                    description = context.getString(R.string.notification_channel_description)
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableLights(false)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(linkChannel)
             }
         }
     }

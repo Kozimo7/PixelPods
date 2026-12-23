@@ -1,6 +1,7 @@
 package com.pixelpods.app.protocol
 
 import com.pixelpods.app.model.AutoResumeGrace
+import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.PodsPreferences
 
@@ -13,7 +14,6 @@ data class EarAutomationState(
 data class LidAutomationState(
     val lastLidOpen: Boolean? = null,
     val lastAutoConnectAtMs: Long = Long.MIN_VALUE,
-    val lastPopupAtMs: Long = Long.MIN_VALUE,
 )
 
 sealed interface AutomationEffect {
@@ -30,17 +30,15 @@ data class EarAutomationResult(
 data class LidAutomationResult(
     val state: LidAutomationState,
     val effect: AutomationEffect.AutoConnectAudio? = null,
-    val showPopup: Boolean = false,
 )
 
 /**
  * Deterministic, pure-Kotlin automation rules for in-ear auto-pause/resume (with configurable
- * grace window), BLE lid-open auto-connect, and case-open popup triggers.
+ * grace window) and BLE lid-open auto-connect.
  */
 object AutomationEngine {
     const val EAR_DEBOUNCE_MS = 350L
     const val LID_AUTOCONNECT_COOLDOWN_MS = 10_000L
-    const val LID_POPUP_COOLDOWN_MS = 10_000L
 
     fun onEarPlacementChanged(
         state: EarAutomationState,
@@ -124,6 +122,54 @@ object AutomationEngine {
     fun onDisconnected(state: EarAutomationState): EarAutomationState =
         state.copy(lastInEarCount = null, pausedByPixelPodsAtMs = null, lastTransitionAtMs = Long.MIN_VALUE)
 
+    fun onDisconnected(state: LidAutomationState): LidAutomationState =
+        state.copy(lastLidOpen = null)
+
+    fun onBleLidState(
+        state: LidAutomationState,
+        lidState: CaseLidState,
+        isOwnerMatch: Boolean = true,
+        rssi: Int,
+        isAapConnected: Boolean,
+        prefs: PodsPreferences,
+        nowMs: Long,
+    ): LidAutomationResult {
+        if (!isOwnerMatch || lidState == CaseLidState.UNKNOWN) {
+            return LidAutomationResult(state = state)
+        }
+
+        val rssiOk = rssi == 0 || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM
+        if (!rssiOk) {
+            return LidAutomationResult(state = state)
+        }
+
+        val isOpen = lidState == CaseLidState.OPEN
+        val address = prefs.associatedAddress
+        val risingEdge = (state.lastLidOpen == false || state.lastLidOpen == null) && isOpen
+        val connectCooldownOk = state.lastAutoConnectAtMs == Long.MIN_VALUE ||
+            (nowMs - state.lastAutoConnectAtMs) >= LID_AUTOCONNECT_COOLDOWN_MS
+
+        val shouldConnect = risingEdge &&
+            prefs.autoConnectOnLidOpen &&
+            !isAapConnected &&
+            !address.isNullOrBlank() &&
+            connectCooldownOk
+
+        return LidAutomationResult(
+            state = state.copy(
+                lastLidOpen = isOpen,
+                lastAutoConnectAtMs = if (shouldConnect) nowMs else state.lastAutoConnectAtMs,
+            ),
+            effect = if (shouldConnect) AutomationEffect.AutoConnectAudio(address!!) else null,
+        )
+    }
+
+    @Deprecated(
+        message = "Use onBleLidState with CaseLidState and isOwnerMatch",
+        replaceWith = ReplaceWith(
+            "onBleLidState(state, if (isLidOpen) CaseLidState.OPEN else CaseLidState.CLOSED, true, rssi, isAapConnected, prefs, nowMs)",
+        ),
+    )
     fun onBleLidState(
         state: LidAutomationState,
         isLidOpen: Boolean,
@@ -131,36 +177,13 @@ object AutomationEngine {
         isAapConnected: Boolean,
         prefs: PodsPreferences,
         nowMs: Long,
-    ): LidAutomationResult {
-        val address = prefs.associatedAddress
-        val risingEdge = (state.lastLidOpen == false && isLidOpen) ||
-            (state.lastLidOpen == null && isLidOpen)
-        val rssiOk = rssi == 0 || rssi >= PodsSessionEngine.MIN_BLE_RSSI_DBM
-        val connectCooldownOk = state.lastAutoConnectAtMs == Long.MIN_VALUE ||
-            (nowMs - state.lastAutoConnectAtMs) >= LID_AUTOCONNECT_COOLDOWN_MS
-        val popupCooldownOk = state.lastPopupAtMs == Long.MIN_VALUE ||
-            (nowMs - state.lastPopupAtMs) >= LID_POPUP_COOLDOWN_MS
-
-        val shouldConnect = risingEdge &&
-            prefs.autoConnectOnLidOpen &&
-            !isAapConnected &&
-            !address.isNullOrBlank() &&
-            rssiOk &&
-            connectCooldownOk
-
-        val shouldShowPopup = risingEdge &&
-            prefs.caseOpenPopupEnabled &&
-            rssiOk &&
-            popupCooldownOk
-
-        return LidAutomationResult(
-            state = state.copy(
-                lastLidOpen = isLidOpen,
-                lastAutoConnectAtMs = if (shouldConnect) nowMs else state.lastAutoConnectAtMs,
-                lastPopupAtMs = if (shouldShowPopup) nowMs else state.lastPopupAtMs,
-            ),
-            effect = if (shouldConnect) AutomationEffect.AutoConnectAudio(address!!) else null,
-            showPopup = shouldShowPopup,
-        )
-    }
+    ): LidAutomationResult = onBleLidState(
+        state = state,
+        lidState = if (isLidOpen) CaseLidState.OPEN else CaseLidState.CLOSED,
+        isOwnerMatch = true,
+        rssi = rssi,
+        isAapConnected = isAapConnected,
+        prefs = prefs,
+        nowMs = nowMs,
+    )
 }

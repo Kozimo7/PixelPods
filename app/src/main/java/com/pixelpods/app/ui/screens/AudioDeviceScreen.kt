@@ -11,8 +11,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
@@ -22,7 +23,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.model.FindBudsTarget
 import com.pixelpods.app.model.MicMode
@@ -66,7 +67,6 @@ fun AudioDeviceScreen(
     onAction: (PodsAction) -> Unit,
 ) {
     val telemetry = uiState.telemetry
-    val prefs = uiState.preferences
     val capabilities = telemetry.model.capabilities
     val snackbarHostState = remember { SnackbarHostState() }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -93,7 +93,13 @@ fun AudioDeviceScreen(
                 title = { Text("Audio & Device") },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding(),
+            )
+        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -180,57 +186,29 @@ fun AudioDeviceScreen(
                 }
             }
 
-            item(key = "case_and_alerts") {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column {
-                        if (capabilities.supportsCaseSounds) {
-                            ListItem(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                                    .toggleable(
-                                        value = telemetry.caseSoundsEnabled,
-                                        enabled = telemetry.isAapConnected,
-                                        role = Role.Switch,
-                                        onValueChange = { onAction(PodsAction.SetCaseSounds(it)) },
-                                    ),
-                                headlineContent = { Text("Charging Case Sounds") },
-                                supportingContent = {
-                                    Text("Play chimes for charging, low battery, and pairing")
-                                },
-                                trailingContent = {
-                                    Switch(
-                                        checked = telemetry.caseSoundsEnabled,
-                                        enabled = telemetry.isAapConnected,
-                                        onCheckedChange = null,
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                        }
+            if (capabilities.supportsCaseSounds) {
+                item(key = "case_sounds") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
                         ListItem(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                                .clip(RoundedCornerShape(24.dp))
                                 .toggleable(
-                                    value = prefs.lowBatteryAlertsEnabled,
+                                    value = telemetry.caseSoundsEnabled,
+                                    enabled = telemetry.isAapConnected,
                                     role = Role.Switch,
-                                    onValueChange = { onAction(PodsAction.SetLowBatteryAlerts(it)) },
+                                    onValueChange = { onAction(PodsAction.SetCaseSounds(it)) },
                                 ),
-                            headlineContent = { Text("Low-Battery Alerts") },
+                            headlineContent = { Text("Charging Case Sounds") },
                             supportingContent = {
-                                Text("Notify once when a bud or case drops to 15%")
+                                Text("Play chimes for charging, low battery, and pairing")
                             },
                             trailingContent = {
                                 Switch(
-                                    checked = prefs.lowBatteryAlertsEnabled,
+                                    checked = telemetry.caseSoundsEnabled,
+                                    enabled = telemetry.isAapConnected,
                                     onCheckedChange = null,
                                 )
                             },
@@ -278,9 +256,14 @@ fun AudioDeviceScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp),
+                                        .heightIn(min = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
-                                    Text(if (isActive) "Stop" else target.label)
+                                    Text(
+                                        text = if (isActive) "Stop" else target.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }

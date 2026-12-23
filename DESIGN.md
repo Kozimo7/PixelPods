@@ -92,6 +92,7 @@ PixelPods is an Operate-mode native Android companion for AirPods Pro 3 built ex
 - Flat tonal surface layering (`surfaceContainerLow` / `surfaceContainerHigh`) instead of drop shadows.
 - Tabular numerals (`tnum`) across all live percentages, timers, and raw BLE/AAP hex telemetry.
 - Minimum 48×48 dp touch targets and full-row toggleable list items for reliable one-thumb operation.
+- Zero popups and zero status-bar notifications: no floating overlay windows, heads-up sheets, or Restricted Settings prompts.
 
 ## Colors
 
@@ -148,7 +149,7 @@ Containers use generous Material 3 Expressive rounding (`24dp` for grouped setti
 ## Components
 
 ### Hardware Unit Tile (`PodsHeroSection`)
-Three equal-width `24dp`-rounded tonal columns (`Left`, `Right`, `Case`) merging TalkBack descendants cleanly, each containing a `34dp` hardware silhouette, tabular `%` readout, `6dp` animated progress bar, and placement label (`In ear`, `In case`, `Out`, `Lid open`, `Closed`).
+Three equal-width `24dp`-rounded tonal columns (`Left`, `Right`, `Case`) merging TalkBack descendants cleanly, each containing a `34dp` hardware silhouette (case icon dynamically reflects Open/Closed × Empty/L/R/L & R occupancy), tabular `%` readout, `6dp` animated progress bar, and placement label (`In ear`, `In case`, `Out`, `Open · L & R`, `Closed · L in`, `Empty`).
 
 ### Segmented Mode Selector (`ListeningModeBar`)
 Four-segment `24dp`-rounded bar (`Off`, `Transparent`, `Adaptive`, `ANC`) using `selectableGroup()` + `selectable(Role.RadioButton)`, `minHeight = 64dp`, `180ms` color transitions, haptic tick feedback, and `TextAutoSize.StepBased(8sp..12sp)` so labels never ellipsize at `1.3x` font scale.

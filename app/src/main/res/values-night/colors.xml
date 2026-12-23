@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">@android:color/system_surface_container_dark</color>
+    <color name="widget_on_surface">@android:color/system_on_surface_dark</color>
+    <color name="widget_on_surface_variant">@android:color/system_on_surface_variant_dark</color>
+    <color name="widget_pill_bg">@android:color/system_secondary_container_dark</color>
+    <color name="widget_pill_value">@android:color/system_on_secondary_container_dark</color>
+    <color name="widget_mode_selected_bg">@android:color/system_primary_container_dark</color>
+    <color name="widget_mode_selected_text">@android:color/system_on_primary_container_dark</color>
+    <color name="widget_mode_unselected_bg">@android:color/system_surface_container_highest_dark</color>
+    <color name="widget_mode_unselected_text">@android:color/system_on_surface_variant_dark</color>
+    <color name="widget_status_connected">@android:color/system_tertiary_dark</color>
+    <color name="widget_status_active">@android:color/system_primary_dark</color>
+    <color name="widget_status_error">@android:color/system_error_dark</color>
+</resources>

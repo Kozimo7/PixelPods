@@ -23,9 +23,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.model.BatteryReading
+import com.pixelpods.app.model.CaseLidState
+import com.pixelpods.app.model.CaseOccupancy
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.PodsTelemetry
 import com.pixelpods.app.model.TelemetrySource
@@ -52,6 +57,7 @@ fun PodsHeroSection(
                 battery = telemetry.leftBattery,
                 statusLabel = telemetry.leftPlacement.label,
                 isHighlighted = telemetry.leftPlacement == EarPlacement.IN_EAR,
+                isMuted = telemetry.leftPlacement == EarPlacement.DISCONNECTED,
                 modifier = Modifier.weight(1f),
             )
             HardwareUnitColumn(
@@ -60,14 +66,21 @@ fun PodsHeroSection(
                 battery = telemetry.rightBattery,
                 statusLabel = telemetry.rightPlacement.label,
                 isHighlighted = telemetry.rightPlacement == EarPlacement.IN_EAR,
+                isMuted = telemetry.rightPlacement == EarPlacement.DISCONNECTED,
                 modifier = Modifier.weight(1f),
             )
+            val occupancy = telemetry.caseOccupancy
             HardwareUnitColumn(
                 label = "Case",
-                icon = PixelPodsIcons.ChargingCase,
+                icon = PixelPodsIcons.chargingCaseIcon(
+                    isOpen = telemetry.lidState == CaseLidState.OPEN,
+                    hasLeft = occupancy == CaseOccupancy.LEFT_ONLY || occupancy == CaseOccupancy.BOTH,
+                    hasRight = occupancy == CaseOccupancy.RIGHT_ONLY || occupancy == CaseOccupancy.BOTH,
+                ),
                 battery = telemetry.caseBattery,
-                statusLabel = if (telemetry.isLidOpen) "Lid open" else "Closed",
-                isHighlighted = telemetry.isLidOpen,
+                statusLabel = telemetry.caseStatusLabel,
+                statusSpokenLabel = telemetry.caseStatusSpokenLabel,
+                isHighlighted = telemetry.lidState == CaseLidState.OPEN,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -103,6 +116,8 @@ private fun HardwareUnitColumn(
     statusLabel: String,
     isHighlighted: Boolean,
     modifier: Modifier = Modifier,
+    isMuted: Boolean = false,
+    statusSpokenLabel: String = statusLabel,
 ) {
     val level = battery.clampedLevel
     val targetFraction = (level ?: 0) / 100f
@@ -136,7 +151,7 @@ private fun HardwareUnitColumn(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (level != null) {
+            tint = if (level != null && !isMuted) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -194,6 +209,8 @@ private fun HardwareUnitColumn(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = statusLabel,
@@ -202,6 +219,12 @@ private fun HardwareUnitColumn(
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics {
+                contentDescription = statusSpokenLabel
             },
         )
     }
