@@ -5,6 +5,7 @@ import com.pixelpods.app.model.CaseLidState
 import com.pixelpods.app.model.EarPlacement
 import com.pixelpods.app.model.HeadphoneModel
 import com.pixelpods.app.model.TelemetrySource
+import kotlin.math.abs
 
 data class BleContinuitySnapshot(
     val modelIdRaw: Int,
@@ -53,6 +54,15 @@ object BleContinuityParser {
     private const val MASK_LID_CLOSED = 0x08
     private const val MASK_LID_COUNTER = 0x07
     private const val MAX_BATTERY_NIBBLE = 10
+    private const val MAX_COARSE_EXACT_DIFF = 12
+
+    fun extractStatusWord(data: ByteArray): Int? {
+        val frame = extractProximityPairingFrame(data) ?: return null
+        return ((frame[5].toInt() and 0xFF) shl 24) or
+            ((frame[6].toInt() and 0xFF) shl 16) or
+            ((frame[7].toInt() and 0xFF) shl 8) or
+            (frame[8].toInt() and 0xFF)
+    }
 
     fun parse(
         data: ByteArray,
@@ -120,14 +130,30 @@ object BleContinuityParser {
         )
 
         val decrypted = encKey?.let { ProximityCrypto.decryptContinuityTail(frame, it) }
-        val decLeft = decrypted?.let { parseDecryptedBattery(it[if (isFlipped) 2 else 1].toInt() and 0xFF) }
-        val decRight = decrypted?.let { parseDecryptedBattery(it[if (isFlipped) 1 else 2].toInt() and 0xFF) }
-        val decCase = decrypted?.let { parseDecryptedBattery(it[3].toInt() and 0xFF) }
+        val validatedDecrypted = decrypted?.takeIf {
+            validateDecryptedTail(
+                block = it,
+                coarseLeft = coarseLeft,
+                coarseRight = coarseRight,
+                coarseCase = coarseCase,
+                isFlipped = isFlipped,
+            )
+        }
+        val decLeft = validatedDecrypted?.let { parseDecryptedBattery(it[if (isFlipped) 2 else 1].toInt() and 0xFF) }
+        val decRight = validatedDecrypted?.let { parseDecryptedBattery(it[if (isFlipped) 1 else 2].toInt() and 0xFF) }
+        val decCase = validatedDecrypted?.let { parseDecryptedBattery(it[3].toInt() and 0xFF) }
         val isDecrypted = decLeft != null || decRight != null || decCase != null
 
         val leftBattery = if (isDecrypted) (decLeft ?: coarseLeft) else coarseLeft
         val rightBattery = if (isDecrypted) (decRight ?: coarseRight) else coarseRight
         val caseBattery = if (isDecrypted) (decCase ?: coarseCase) else coarseCase
+
+        val leftInCaseByStatus = areBothPodsInCase ||
+            (isThisPodInTheCase && !isFlipped) ||
+            (isOnePodInCase && !isThisPodInTheCase && isFlipped)
+        val rightInCaseByStatus = areBothPodsInCase ||
+            (isThisPodInTheCase && isFlipped) ||
+            (isOnePodInCase && !isThisPodInTheCase && !isFlipped)
 
         val hasCaseContext = isThisPodInTheCase || isOnePodInCase || areBothPodsInCase
         // A bit-4-only frame from the out-of-case pod carries a stale lid byte that can falsely
@@ -151,8 +177,8 @@ object BleContinuityParser {
             leftBattery = leftBattery,
             rightBattery = rightBattery,
             caseBattery = caseBattery,
-            leftPlacement = resolvePlacement(leftInEar, leftBattery.isCharging, leftBattery.level, areBothPodsInCase),
-            rightPlacement = resolvePlacement(rightInEar, rightBattery.isCharging, rightBattery.level, areBothPodsInCase),
+            leftPlacement = resolvePlacement(leftInEar, leftBattery.isCharging, leftBattery.level, leftInCaseByStatus),
+            rightPlacement = resolvePlacement(rightInEar, rightBattery.isCharging, rightBattery.level, rightInCaseByStatus),
             isFlipped = isFlipped,
             lidState = lidState,
             hasCaseContext = hasCaseContext,
@@ -182,6 +208,42 @@ object BleContinuityParser {
         return null
     }
 
+    private fun validateDecryptedTail(
+        block: ByteArray,
+        coarseLeft: BatteryReading,
+        coarseRight: BatteryReading,
+        coarseCase: BatteryReading,
+        isFlipped: Boolean,
+    ): Boolean {
+        val rawPrimary = block[1].toInt() and 0xFF
+        val rawSecondary = block[2].toInt() and 0xFF
+        val rawCase = block[3].toInt() and 0xFF
+        if (!isValidRawOrSentinel(rawPrimary) ||
+            !isValidRawOrSentinel(rawSecondary) ||
+            !isValidRawOrSentinel(rawCase)
+        ) {
+            return false
+        }
+        val decLeft = parseDecryptedBattery(if (isFlipped) rawSecondary else rawPrimary)
+        val decRight = parseDecryptedBattery(if (isFlipped) rawPrimary else rawSecondary)
+        val decCase = parseDecryptedBattery(rawCase)
+        if (decLeft == null && decRight == null && decCase == null) return false
+        return matchesCoarse(coarseLeft, decLeft) &&
+            matchesCoarse(coarseRight, decRight) &&
+            matchesCoarse(coarseCase, decCase)
+    }
+
+    private fun isValidRawOrSentinel(raw: Int): Boolean =
+        raw == 0xFF || raw == 0x7F || (raw and 0x7F) <= 100
+
+    private fun matchesCoarse(coarse: BatteryReading, dec: BatteryReading?): Boolean {
+        if (dec == null) return true
+        val coarseLevel = coarse.level ?: return false
+        val decLevel = dec.level ?: return true
+        return abs(decLevel - coarseLevel) <= MAX_COARSE_EXACT_DIFF &&
+            dec.isCharging == coarse.isCharging
+    }
+
     private fun parseDecryptedBattery(rawByte: Int): BatteryReading? {
         if (rawByte == 0xFF) return null
         val level = rawByte and 0x7F
@@ -201,11 +263,11 @@ object BleContinuityParser {
         inEar: Boolean,
         isCharging: Boolean,
         level: Int?,
-        bothInCase: Boolean,
+        inCaseByStatus: Boolean,
     ): EarPlacement = when {
         level == null -> EarPlacement.UNKNOWN
         inEar -> EarPlacement.IN_EAR
-        isCharging || bothInCase -> EarPlacement.IN_CASE
+        isCharging || inCaseByStatus -> EarPlacement.IN_CASE
         else -> EarPlacement.OUT_OF_EAR
     }
 }

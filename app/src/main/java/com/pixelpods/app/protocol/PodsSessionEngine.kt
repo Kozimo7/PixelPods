@@ -74,27 +74,37 @@ object PodsSessionEngine {
             ),
         )
 
-        is SessionInput.TransportDisconnected -> SessionTransition(
-            telemetry = current.copy(
-                status = if (input.error != null) ConnectionStatus.ERROR else ConnectionStatus.DISCONNECTED,
-                l2capStrategy = null,
-                lastError = input.error,
-                leftBattery = clearIfAap(current.leftBattery),
-                rightBattery = clearIfAap(current.rightBattery),
-                caseBattery = clearIfAap(current.caseBattery),
-                leftPlacement = EarPlacement.UNKNOWN,
-                rightPlacement = EarPlacement.UNKNOWN,
-                hasAuthoritativePrimaryPod = false,
-                rawPrimaryPlacement = null,
-                rawSecondaryPlacement = null,
-                hasLrMismatchHint = false,
-                lidState = if (current.status == ConnectionStatus.BLE_NEARBY) {
+        is SessionInput.TransportDisconnected -> {
+            val nextLeftPlacement = retainPlacementOnDisconnect(current.leftPlacement)
+            val nextRightPlacement = retainPlacementOnDisconnect(current.rightPlacement)
+            val nextLidState = when {
+                current.status == ConnectionStatus.BLE_NEARBY -> current.lidState
+                current.lidState == CaseLidState.OPEN &&
+                    (nextLeftPlacement == EarPlacement.IN_CASE || nextRightPlacement == EarPlacement.IN_CASE) ->
+                    CaseLidState.CLOSED
+                current.lidState == CaseLidState.CLOSED || current.lidState == CaseLidState.NOT_IN_CASE ->
                     current.lidState
-                } else {
-                    CaseLidState.UNKNOWN
-                },
-            ),
-        )
+                else -> CaseLidState.UNKNOWN
+            }
+            SessionTransition(
+                telemetry = current.copy(
+                    status = if (input.error != null) ConnectionStatus.ERROR else ConnectionStatus.DISCONNECTED,
+                    l2capStrategy = null,
+                    lastError = input.error,
+                    leftBattery = cacheReadingOnDisconnect(current.leftBattery),
+                    rightBattery = cacheReadingOnDisconnect(current.rightBattery),
+                    caseBattery = cacheReadingOnDisconnect(current.caseBattery),
+                    leftPlacement = nextLeftPlacement,
+                    rightPlacement = nextRightPlacement,
+                    aapCaseInContact = false,
+                    hasAuthoritativePrimaryPod = false,
+                    rawPrimaryPlacement = null,
+                    rawSecondaryPlacement = null,
+                    hasLrMismatchHint = false,
+                    lidState = nextLidState,
+                ),
+            )
+        }
 
         is SessionInput.CommandWriteFailed -> SessionTransition(
             telemetry = current.copy(lastError = "Command failed: ${input.description}"),
@@ -245,21 +255,41 @@ object PodsSessionEngine {
                 null
             }
 
+            val canAcceptBleCase = current.caseBattery.level == null ||
+                !current.aapCaseInContact ||
+                current.caseBattery.isCached
             val nextCaseBattery = if (
-                snapshot.caseBattery.level != null && (
+                snapshot.caseBattery.level != null &&
+                canAcceptBleCase && (
                     current.caseBattery.level == null ||
+                        current.caseBattery.isCached ||
                         snapshot.caseBattery.source == TelemetrySource.BLE_EXACT ||
                         (current.caseBattery.source != TelemetrySource.AAP_EXACT &&
                             current.caseBattery.source != TelemetrySource.BLE_EXACT)
                     )
             ) {
-                snapshot.caseBattery
+                snapshot.caseBattery.copy(isCached = false)
             } else {
                 current.caseBattery
             }
 
+            val lidOpenedEffects = if (
+                current.lidState != CaseLidState.OPEN &&
+                nextLidState == CaseLidState.OPEN &&
+                prefs.caseSoundsEnabled != null
+            ) {
+                listOf(
+                    SessionEffect.SendAapPacket(
+                        AapPackets.setCaseSounds(prefs.caseSoundsEnabled),
+                        "Sync Case Sounds (${prefs.caseSoundsEnabled})",
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+
             return SessionTransition(
-                current.copy(
+                telemetry = current.copy(
                     model = nextModel,
                     detectedBleModelHex = snapshot.modelIdHex,
                     bleRawStatusBytesHex = snapshot.rawStatusBytesHex,
@@ -273,6 +303,7 @@ object PodsSessionEngine {
                     lidState = nextLidState,
                     caseBattery = nextCaseBattery,
                 ),
+                effects = lidOpenedEffects,
             )
         }
 
@@ -368,6 +399,14 @@ object PodsSessionEngine {
                         "Sync One-Bud ANC (${prefs.oneBudAncEnabled})",
                     ),
                 )
+                if (prefs.caseSoundsEnabled != null) {
+                    add(
+                        SessionEffect.SendAapPacket(
+                            AapPackets.setCaseSounds(prefs.caseSoundsEnabled),
+                            "Sync Case Sounds (${prefs.caseSoundsEnabled})",
+                        ),
+                    )
+                }
                 if (!current.hasProximityKeys) {
                     add(
                         SessionEffect.SendAapPacket(
@@ -386,6 +425,11 @@ object PodsSessionEngine {
             val mergedLeft = mergeAapBudBattery(current.leftBattery, incomingLeft)
             val mergedRight = mergeAapBudBattery(current.rightBattery, incomingRight)
             val mergedCase = mergeAapCaseBattery(current.caseBattery, event.case)
+            val nextAapCaseInContact = if (event.case != null) {
+                event.case.level != null
+            } else {
+                current.aapCaseInContact
+            }
 
             val anyBudInCaseOrDisconnected =
                 isInCaseOrDisconnected(current.leftPlacement) ||
@@ -422,6 +466,7 @@ object PodsSessionEngine {
                         leftBattery = resolved.leftBattery,
                         rightBattery = resolved.rightBattery,
                         caseBattery = mergedCase,
+                        aapCaseInContact = nextAapCaseInContact,
                         leftPlacement = resolved.leftPlacement,
                         rightPlacement = resolved.rightPlacement,
                         hasLrMismatchHint = resolved.hasLrMismatchHint,
@@ -434,6 +479,9 @@ object PodsSessionEngine {
                         leftBattery = mergedLeft,
                         rightBattery = mergedRight,
                         caseBattery = mergedCase,
+                        aapCaseInContact = nextAapCaseInContact,
+                        leftPlacement = inferPreEarPlacement(current.leftPlacement, incomingLeft, mergedLeft),
+                        rightPlacement = inferPreEarPlacement(current.rightPlacement, incomingRight, mergedRight),
                         lidState = nextLidState,
                     ),
                 )
@@ -609,7 +657,7 @@ object PodsSessionEngine {
         )
 
         is AapEvent.ControlSettingUpdate.CaseSoundsUpdate -> SessionTransition(
-            current.copy(caseSoundsEnabled = event.enabled),
+            current.copy(caseSoundsEnabled = event.enabled, caseSoundsKnown = true),
         )
 
         is AapEvent.ControlSettingUpdate.LoudSoundReduction -> SessionTransition(
@@ -766,6 +814,26 @@ object PodsSessionEngine {
     private fun isInCaseOrDisconnected(placement: EarPlacement?): Boolean =
         placement == EarPlacement.IN_CASE || placement == EarPlacement.DISCONNECTED
 
-    private fun clearIfAap(reading: BatteryReading): BatteryReading =
-        if (reading.source == TelemetrySource.AAP_EXACT) BatteryReading() else reading
+    private fun inferPreEarPlacement(
+        current: EarPlacement,
+        incoming: BatteryReading?,
+        merged: BatteryReading,
+    ): EarPlacement = when {
+        merged.isCharging && !merged.isCached -> EarPlacement.IN_CASE
+        incoming != null && incoming.level == null && current == EarPlacement.UNKNOWN -> EarPlacement.DISCONNECTED
+        else -> current
+    }
+
+    private fun retainPlacementOnDisconnect(placement: EarPlacement): EarPlacement = when (placement) {
+        EarPlacement.IN_CASE -> EarPlacement.IN_CASE
+        EarPlacement.IN_EAR, EarPlacement.OUT_OF_EAR, EarPlacement.DISCONNECTED -> EarPlacement.DISCONNECTED
+        EarPlacement.UNKNOWN -> EarPlacement.UNKNOWN
+    }
+
+    private fun cacheReadingOnDisconnect(reading: BatteryReading): BatteryReading =
+        if (reading.clampedLevel != null) {
+            reading.copy(isCharging = false, isCached = true)
+        } else {
+            BatteryReading()
+        }
 }
