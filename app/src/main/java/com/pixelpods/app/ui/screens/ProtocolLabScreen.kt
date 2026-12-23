@@ -163,6 +163,14 @@ fun ProtocolLabScreen(
                             TelemetryRow("BLE Bytes [5..8]", telemetry.bleRawStatusBytesHex ?: "--")
                             TelemetryRow("Case Lid", telemetry.lidState.label)
                             TelemetryRow(
+                                "Case Sounds",
+                                when {
+                                    !telemetry.caseSoundsKnown -> "Unconfirmed"
+                                    telemetry.caseSoundsEnabled -> "On"
+                                    else -> "Off"
+                                },
+                            )
+                            TelemetryRow(
                                 "Proximity Keys",
                                 if (telemetry.hasProximityKeys) {
                                     if (telemetry.isOwnerBleVerified) "Active (Verified)" else "Active"
@@ -406,6 +414,16 @@ fun ProtocolLabScreen(
                             },
                             enabled = telemetry.isAapConnected,
                             label = { Text("Loud Sound (0x33)") },
+                        )
+                        AssistChip(
+                            onClick = { onAction(PodsAction.SetCaseSounds(true)) },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Case Sounds On") },
+                        )
+                        AssistChip(
+                            onClick = { onAction(PodsAction.SetCaseSounds(false)) },
+                            enabled = telemetry.isAapConnected,
+                            label = { Text("Case Sounds Off") },
                         )
                         AssistChip(
                             onClick = { onAction(PodsAction.Disconnect) },

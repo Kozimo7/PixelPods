@@ -99,9 +99,17 @@ fun PodsHeroSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = activeSource.label,
+                    text = if (telemetry.isTelemetryCached) {
+                        "Last known · ${activeSource.label}"
+                    } else {
+                        activeSource.label
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (telemetry.isTelemetryCached) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                 )
             }
         }
@@ -132,7 +140,7 @@ private fun HardwareUnitColumn(
         battery.isLow -> MaterialTheme.colorScheme.error
         battery.isCharging -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
-    }
+    }.let { color -> if (battery.isCached && level != null) color.copy(alpha = 0.55f) else color }
 
     val containerColor = if (isHighlighted) {
         MaterialTheme.colorScheme.surfaceContainerHigh
@@ -151,7 +159,7 @@ private fun HardwareUnitColumn(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (level != null && !isMuted) {
+            tint = if (level != null && !isMuted && !battery.isCached) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -168,10 +176,11 @@ private fun HardwareUnitColumn(
             Text(
                 text = level?.let { "$it%" } ?: "--",
                 style = MaterialTheme.typography.headlineSmall,
-                color = if (battery.isLow) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurface
+                color = when {
+                    battery.isLow && battery.isCached -> MaterialTheme.colorScheme.error.copy(alpha = 0.72f)
+                    battery.isLow -> MaterialTheme.colorScheme.error
+                    battery.isCached -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
                 },
             )
             if (battery.isCharging) {
