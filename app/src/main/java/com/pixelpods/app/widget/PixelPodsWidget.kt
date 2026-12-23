@@ -97,6 +97,7 @@ object PixelPodsWidget {
             valueId = R.id.widget_case_value,
             label = context.getString(R.string.widget_label_case),
             battery = telemetry.caseBattery,
+            extraSpoken = telemetry.caseStatusSpokenLabel.takeIf { it != "Unknown" },
         )
 
         bindModeButton(
@@ -142,6 +143,7 @@ object PixelPodsWidget {
         valueId: Int,
         label: String,
         battery: BatteryReading,
+        extraSpoken: String? = null,
     ) {
         val level = battery.clampedLevel
         val pct = level?.let { "$it%" } ?: context.getString(R.string.widget_battery_unknown)
@@ -155,12 +157,13 @@ object PixelPodsWidget {
         }
         views.setColor(valueId, "setTextColor", valueColorRes)
 
-        val spoken = when {
+        val baseSpoken = when {
             level == null && battery.isCharging -> "$label charging"
             level == null -> "$label unavailable"
             battery.isCharging -> "$label $level percent, charging"
             else -> "$label $level percent"
         }
+        val spoken = if (extraSpoken != null) "$baseSpoken, $extraSpoken" else baseSpoken
         views.setContentDescription(pillId, spoken)
     }
 

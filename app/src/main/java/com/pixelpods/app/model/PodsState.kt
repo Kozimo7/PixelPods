@@ -21,9 +21,17 @@ enum class EarPlacement(val label: String) {
 }
 
 enum class CaseLidState(val label: String) {
-    OPEN("Lid open"),
+    OPEN("Open"),
     CLOSED("Closed"),
     NOT_IN_CASE("Empty"),
+    UNKNOWN("--"),
+}
+
+enum class CaseOccupancy(val label: String) {
+    EMPTY("Empty"),
+    LEFT_ONLY("L in case"),
+    RIGHT_ONLY("R in case"),
+    BOTH("L & R in case"),
     UNKNOWN("--"),
 }
 
@@ -200,6 +208,64 @@ data class PodsTelemetry(
 ) {
     val isLidOpen: Boolean
         get() = lidState == CaseLidState.OPEN
+
+    val caseOccupancy: CaseOccupancy
+        get() {
+            val leftInCase = leftPlacement == EarPlacement.IN_CASE
+            val rightInCase = rightPlacement == EarPlacement.IN_CASE
+            val leftOut = leftPlacement == EarPlacement.IN_EAR || leftPlacement == EarPlacement.OUT_OF_EAR
+            val rightOut = rightPlacement == EarPlacement.IN_EAR || rightPlacement == EarPlacement.OUT_OF_EAR
+            return when {
+                leftInCase && rightInCase -> CaseOccupancy.BOTH
+                leftInCase -> CaseOccupancy.LEFT_ONLY
+                rightInCase -> CaseOccupancy.RIGHT_ONLY
+                leftOut && rightOut -> CaseOccupancy.EMPTY
+                lidState == CaseLidState.NOT_IN_CASE -> CaseOccupancy.EMPTY
+                else -> CaseOccupancy.UNKNOWN
+            }
+        }
+
+    val caseStatusLabel: String
+        get() = when (lidState) {
+            CaseLidState.OPEN -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "Open · L & R"
+                CaseOccupancy.LEFT_ONLY -> "Open · L in"
+                CaseOccupancy.RIGHT_ONLY -> "Open · R in"
+                CaseOccupancy.EMPTY -> "Open · Empty"
+                CaseOccupancy.UNKNOWN -> "Open"
+            }
+            CaseLidState.CLOSED -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "Closed · L & R"
+                CaseOccupancy.LEFT_ONLY -> "Closed · L in"
+                CaseOccupancy.RIGHT_ONLY -> "Closed · R in"
+                CaseOccupancy.EMPTY -> "Closed · Empty"
+                CaseOccupancy.UNKNOWN -> "Closed"
+            }
+            CaseLidState.NOT_IN_CASE -> when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "L & R in case"
+                CaseOccupancy.LEFT_ONLY -> "L in case"
+                CaseOccupancy.RIGHT_ONLY -> "R in case"
+                CaseOccupancy.EMPTY, CaseOccupancy.UNKNOWN -> "Empty"
+            }
+            CaseLidState.UNKNOWN -> caseOccupancy.label
+        }
+
+    val caseStatusSpokenLabel: String
+        get() {
+            val occupancySpoken = when (caseOccupancy) {
+                CaseOccupancy.BOTH -> "left and right in case"
+                CaseOccupancy.LEFT_ONLY -> "left in case"
+                CaseOccupancy.RIGHT_ONLY -> "right in case"
+                CaseOccupancy.EMPTY -> "empty"
+                CaseOccupancy.UNKNOWN -> null
+            }
+            return when (lidState) {
+                CaseLidState.OPEN -> occupancySpoken?.let { "Lid open, $it" } ?: "Lid open"
+                CaseLidState.CLOSED -> occupancySpoken?.let { "Lid closed, $it" } ?: "Lid closed"
+                CaseLidState.NOT_IN_CASE -> occupancySpoken?.replaceFirstChar(Char::uppercase) ?: "Empty"
+                CaseLidState.UNKNOWN -> occupancySpoken?.replaceFirstChar(Char::uppercase) ?: "Unknown"
+            }
+        }
 
     val isAapConnected: Boolean
         get() = status == ConnectionStatus.CONNECTED_AAP

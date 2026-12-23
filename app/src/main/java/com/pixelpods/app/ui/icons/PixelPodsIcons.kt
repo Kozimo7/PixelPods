@@ -71,50 +71,129 @@ object PixelPodsIcons {
         }
     }
 
-    val ChargingCase: ImageVector by lazy {
-        icon("ChargingCase") {
-            strokePath {
-                moveTo(4f, 8f)
-                curveTo(4f, 5.8f, 5.8f, 4f, 8f, 4f)
-                horizontalLineTo(16f)
-                curveTo(18.2f, 4f, 20f, 5.8f, 20f, 8f)
-                verticalLineTo(16f)
-                curveTo(20f, 18.2f, 18.2f, 20f, 16f, 20f)
-                horizontalLineTo(8f)
-                curveTo(5.8f, 20f, 4f, 18.2f, 4f, 16f)
+    private fun buildClosedCaseIcon(
+        name: String,
+        hasLeft: Boolean,
+        hasRight: Boolean,
+    ): ImageVector = icon(name) {
+        strokePath {
+            moveTo(4f, 8f)
+            curveTo(4f, 5.8f, 5.8f, 4f, 8f, 4f)
+            horizontalLineTo(16f)
+            curveTo(18.2f, 4f, 20f, 5.8f, 20f, 8f)
+            verticalLineTo(16f)
+            curveTo(20f, 18.2f, 18.2f, 20f, 16f, 20f)
+            horizontalLineTo(8f)
+            curveTo(5.8f, 20f, 4f, 18.2f, 4f, 16f)
+            close()
+            moveTo(4f, 10f)
+            horizontalLineTo(20f)
+            moveTo(10f, 14f)
+            horizontalLineTo(14f)
+        }
+        if (hasLeft) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.5f, 5.8f)
+                arcTo(1.25f, 1.25f, 0f, true, true, 8.49f, 5.8f)
                 close()
-                moveTo(4f, 10f)
-                horizontalLineTo(20f)
-                moveTo(10f, 14f)
-                horizontalLineTo(14f)
+            }
+        }
+        if (hasRight) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(15.5f, 5.8f)
+                arcTo(1.25f, 1.25f, 0f, true, true, 15.49f, 5.8f)
+                close()
             }
         }
     }
 
-    val ChargingCaseOpen: ImageVector by lazy {
-        icon("ChargingCaseOpen") {
-            strokePath {
-                // Lower charging case body
-                moveTo(4f, 12f)
-                horizontalLineTo(20f)
-                verticalLineTo(16.5f)
-                curveTo(20f, 18.7f, 18.2f, 20.5f, 16f, 20.5f)
-                horizontalLineTo(8f)
-                curveTo(5.8f, 20.5f, 4f, 18.7f, 4f, 16.5f)
-                close()
-                moveTo(10f, 16.2f)
-                horizontalLineTo(14f)
+    private fun buildOpenCaseIcon(
+        name: String,
+        hasLeft: Boolean,
+        hasRight: Boolean,
+    ): ImageVector = icon(name) {
+        strokePath {
+            // Lower charging case body
+            moveTo(4f, 12.5f)
+            horizontalLineTo(20f)
+            verticalLineTo(16.5f)
+            curveTo(20f, 18.7f, 18.2f, 20.5f, 16f, 20.5f)
+            horizontalLineTo(8f)
+            curveTo(5.8f, 20.5f, 4f, 18.7f, 4f, 16.5f)
+            close()
+            moveTo(10f, 16.5f)
+            horizontalLineTo(14f)
 
-                // Popped-open lid hinged on the left
-                moveTo(4.5f, 11.1f)
-                lineTo(4.0f, 9.3f)
-                curveTo(3.6f, 7.9f, 4.5f, 6.6f, 5.8f, 6.2f)
-                lineTo(15.5f, 3.6f)
-                curveTo(16.8f, 3.3f, 18.1f, 4.1f, 18.5f, 5.4f)
-                lineTo(19.0f, 7.2f)
+            // Popped-open lid hinged on the left with bay clearance for L/R indicators
+            moveTo(4.2f, 9.8f)
+            lineTo(3.5f, 7.6f)
+            curveTo(3.1f, 6.3f, 3.9f, 4.9f, 5.2f, 4.6f)
+            lineTo(15.7f, 1.8f)
+            curveTo(17.0f, 1.5f, 18.3f, 2.3f, 18.7f, 3.6f)
+            lineTo(19.3f, 5.6f)
+            close()
+        }
+        if (hasLeft) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.5f, 9.6f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 8.49f, 9.6f)
                 close()
             }
         }
+        if (hasRight) {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(15.5f, 9.6f)
+                arcTo(1.3f, 1.3f, 0f, true, true, 15.49f, 9.6f)
+                close()
+            }
+        }
+    }
+
+    val ChargingCase: ImageVector by lazy {
+        buildClosedCaseIcon("ChargingCase", hasLeft = false, hasRight = false)
+    }
+
+    val ChargingCaseLeft: ImageVector by lazy {
+        buildClosedCaseIcon("ChargingCaseLeft", hasLeft = true, hasRight = false)
+    }
+
+    val ChargingCaseRight: ImageVector by lazy {
+        buildClosedCaseIcon("ChargingCaseRight", hasLeft = false, hasRight = true)
+    }
+
+    val ChargingCaseBoth: ImageVector by lazy {
+        buildClosedCaseIcon("ChargingCaseBoth", hasLeft = true, hasRight = true)
+    }
+
+    val ChargingCaseOpen: ImageVector by lazy {
+        buildOpenCaseIcon("ChargingCaseOpen", hasLeft = false, hasRight = false)
+    }
+
+    val ChargingCaseOpenLeft: ImageVector by lazy {
+        buildOpenCaseIcon("ChargingCaseOpenLeft", hasLeft = true, hasRight = false)
+    }
+
+    val ChargingCaseOpenRight: ImageVector by lazy {
+        buildOpenCaseIcon("ChargingCaseOpenRight", hasLeft = false, hasRight = true)
+    }
+
+    val ChargingCaseOpenBoth: ImageVector by lazy {
+        buildOpenCaseIcon("ChargingCaseOpenBoth", hasLeft = true, hasRight = true)
+    }
+
+    fun chargingCaseIcon(
+        isOpen: Boolean,
+        hasLeft: Boolean,
+        hasRight: Boolean,
+    ): ImageVector = when {
+        isOpen && hasLeft && hasRight -> ChargingCaseOpenBoth
+        isOpen && hasLeft -> ChargingCaseOpenLeft
+        isOpen && hasRight -> ChargingCaseOpenRight
+        isOpen -> ChargingCaseOpen
+        hasLeft && hasRight -> ChargingCaseBoth
+        hasLeft -> ChargingCaseLeft
+        hasRight -> ChargingCaseRight
+        else -> ChargingCase
     }
 
     val AncOn: ImageVector by lazy {
