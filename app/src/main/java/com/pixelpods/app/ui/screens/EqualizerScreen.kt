@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -72,6 +73,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -85,21 +87,26 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pixelpods.app.model.BUILTIN_FLAT_ID
 import com.pixelpods.app.model.EQ_BAND_COUNT
+import com.pixelpods.app.model.EQ_BAND_DESCRIPTIONS
 import com.pixelpods.app.model.EQ_BAND_LABELS
+import com.pixelpods.app.model.EQ_CENTER_FREQUENCIES_HZ
 import com.pixelpods.app.model.EqAction
 import com.pixelpods.app.model.EqAttachmentStatus
 import com.pixelpods.app.model.EqConfig
 import com.pixelpods.app.model.EqPreset
+import com.pixelpods.app.model.EqPresetCategory
 import com.pixelpods.app.model.EqUiState
 import com.pixelpods.app.model.PodsUiState
 import com.pixelpods.app.protocol.EqEngine
@@ -133,6 +140,7 @@ fun EqualizerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var activeDialog by remember { mutableStateOf(EqDialogState.NONE) }
+    var editingBandIndex by remember { mutableStateOf<Int?>(null) }
 
     val allPresets = remember(config.customPresets) { EqEngine.allPresets(config) }
     val activePreset = remember(config.activePresetId, config.customPresets) {
@@ -143,7 +151,7 @@ fun EqualizerScreen(
     }
     val isFlat = remember(config.activePresetId, config.bandGainsDb) {
         config.activePresetId == BUILTIN_FLAT_ID &&
-            config.bandGainsDb.all { abs(it) <= 0.05f }
+            config.bandGainsDb.all { abs(it) <= 0.04f }
     }
     val isEffectVisuallyActive = config.enabled &&
         eq.attachmentStatus != EqAttachmentStatus.INACTIVE &&
@@ -275,6 +283,7 @@ fun EqualizerScreen(
                     onBandGainChange = { bandIndex, gainDb ->
                         onEqAction(EqAction.SetBandGain(bandIndex, gainDb))
                     },
+                    onBandClick = { bandIndex -> editingBandIndex = bandIndex },
                 )
             }
 
@@ -300,6 +309,20 @@ fun EqualizerScreen(
                 )
             }
         }
+    }
+
+    val openBandIndex = editingBandIndex
+    if (openBandIndex != null) {
+        BandEditorDialog(
+            bandIndex = openBandIndex,
+            bandGainsDb = config.bandGainsDb,
+            isActive = isEffectVisuallyActive,
+            onSelectBand = { editingBandIndex = it },
+            onBandGainChange = { bandIndex, gainDb ->
+                onEqAction(EqAction.SetBandGain(bandIndex, gainDb))
+            },
+            onDismiss = { editingBandIndex = null },
+        )
     }
 
     when (activeDialog) {
@@ -538,35 +561,113 @@ private fun PresetsSection(
     onCopyEq: () -> Unit,
 ) {
     val isCustomActive = activePreset != null && !activePreset.isBuiltIn
+    // null represents "All" presets in the 2-column grid
+    var selectedCategory by remember {
+        mutableStateOf<EqPresetCategory?>(activePreset?.category ?: EqPresetCategory.SIGNATURE)
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Presets",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
+    val counts = remember(presets) {
+        EqPresetCategory.entries.associateWith { cat -> presets.count { it.category == cat } }
+    }
+    val visiblePresets = remember(presets, selectedCategory) {
+        if (selectedCategory == null) {
+            presets
+        } else {
+            presets.filter { it.category == selectedCategory }
+        }
+    }
 
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(
-                items = presets,
-                key = { it.id },
-            ) { preset ->
-                val isSelected = preset.id == activePreset?.id
+            Text(
+                text = "Presets",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (activePreset != null) {
+                Text(
+                    text = if (isModified) "${activePreset.name} · Edited" else activePreset.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Wrapped category selector — zero horizontal scrolling
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            EqPresetCategory.entries.forEach { category ->
+                val count = counts[category] ?: 0
                 FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelectPreset(preset.id) },
+                    selected = selectedCategory == category,
+                    onClick = { selectedCategory = category },
                     label = {
                         Text(
-                            text = if (isSelected && isModified) "${preset.name} · Edited" else preset.name,
+                            text = "${category.label} ($count)",
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                 )
+            }
+            FilterChip(
+                selected = selectedCategory == null,
+                onClick = { selectedCategory = null },
+                label = {
+                    Text(
+                        text = "All (${presets.size})",
+                        maxLines = 1,
+                    )
+                },
+            )
+        }
+
+        // 2-column flat tonal preset grid with mini frequency-response previews
+        if (visiblePresets.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "No custom presets yet. Tap Save New or Import AutoEQ below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                visiblePresets.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val isSelected = preset.id == activePreset?.id
+                            PresetGridTile(
+                                preset = preset,
+                                isSelected = isSelected,
+                                isModified = isSelected && isModified,
+                                showCategory = selectedCategory == null,
+                                onClick = { onSelectPreset(preset.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (rowPresets.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
 
@@ -652,10 +753,153 @@ private fun PresetsSection(
 }
 
 @Composable
+private fun PresetGridTile(
+    preset: EqPreset,
+    isSelected: Boolean,
+    isModified: Boolean,
+    showCategory: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val titleColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val metaColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val curveColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        modifier = modifier
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                selected = isSelected
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = preset.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isModified) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Edited",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = metaColor,
+                        maxLines = 1,
+                    )
+                } else if (showCategory) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = when (preset.category) {
+                            EqPresetCategory.SIGNATURE -> "Sig"
+                            EqPresetCategory.GENRES -> "Genre"
+                            EqPresetCategory.SPOKEN -> "Voice"
+                            EqPresetCategory.CUSTOM -> "Custom"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = metaColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+            MiniPresetCurve(
+                gainsDb = preset.bandGainsDb,
+                curveColor = curveColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPresetCurve(
+    gainsDb: List<Float>,
+    curveColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val zeroLineColor = curveColor.copy(alpha = 0.25f)
+    Canvas(modifier = modifier) {
+        val count = EQ_BAND_COUNT
+        val padY = 2.dp.toPx()
+        val usableH = (size.height - 2f * padY).coerceAtLeast(1f)
+        val zeroY = padY + usableH * 0.5f
+
+        drawLine(
+            color = zeroLineColor,
+            start = Offset(0f, zeroY),
+            end = Offset(size.width, zeroY),
+            strokeWidth = 1.dp.toPx(),
+        )
+
+        val xs = FloatArray(count) { i -> (i.toFloat() / (count - 1).toFloat()) * size.width }
+        val ys = FloatArray(count) { i ->
+            val gain = gainsDb.getOrElse(i) { 0f }.coerceIn(EqEngine.MIN_GAIN_DB, EqEngine.MAX_GAIN_DB)
+            // Scale slightly tighter (±6 dB) so subtle genre curves read clearly at thumbnail size
+            val visualRange = 7f
+            val normalized = (gain / visualRange).coerceIn(-1f, 1f)
+            zeroY - normalized * (usableH * 0.48f)
+        }
+
+        val path = Path().apply {
+            moveTo(xs[0], ys[0])
+            for (i in 0 until count - 1) {
+                val midX = (xs[i] + xs[i + 1]) * 0.5f
+                cubicTo(midX, ys[i], midX, ys[i + 1], xs[i + 1], ys[i + 1])
+            }
+        }
+        drawPath(
+            path = path,
+            color = curveColor,
+            style = Stroke(
+                width = 1.75.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+    }
+}
+
+@Composable
 private fun FrequencyCurveAndFadersCard(
     bandGainsDb: List<Float>,
     isActive: Boolean,
     onBandGainChange: (bandIndex: Int, gainDb: Float) -> Unit,
+    onBandClick: (bandIndex: Int) -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -679,7 +923,7 @@ private fun FrequencyCurveAndFadersCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Drag or tap bands · double-tap to reset to 0.0 dB",
+                    text = "Tap any band for 0.1 dB fine-tuning · drag faders vertically",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -688,6 +932,7 @@ private fun FrequencyCurveAndFadersCard(
             FrequencyResponseCurveCanvas(
                 bandGainsDb = bandGainsDb,
                 isActive = isActive,
+                onBandClick = onBandClick,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(140.dp),
@@ -714,6 +959,7 @@ private fun FrequencyCurveAndFadersCard(
                         gainDb = gain,
                         isActive = isActive,
                         onGainChange = { nextGain -> onBandGainChange(bandIndex, nextGain) },
+                        onClickBand = { onBandClick(bandIndex) },
                     )
                 }
             }
@@ -725,6 +971,7 @@ private fun FrequencyCurveAndFadersCard(
 private fun FrequencyResponseCurveCanvas(
     bandGainsDb: List<Float>,
     isActive: Boolean,
+    onBandClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val curveColor = if (isActive) {
@@ -739,14 +986,33 @@ private fun FrequencyResponseCurveCanvas(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     val textMeasurer = rememberTextMeasurer()
+    val latestOnBandClick by rememberUpdatedState(onBandClick)
 
     val gridDbValues = remember { listOf(12f, 6f, 0f, -6f, -12f) }
     val gridLabels = remember { listOf("+12", "+6", "0", "-6", "-12") }
+    val maxLabelWidthPx = remember(textMeasurer, axisLabelStyle) {
+        gridLabels.maxOfOrNull { label ->
+            textMeasurer.measure(text = label, style = axisLabelStyle).size.width
+        }?.toFloat() ?: 0f
+    }
 
     Canvas(
-        modifier = modifier.clearAndSetSemantics {
-            contentDescription = "10-band frequency response curve"
-        },
+        modifier = modifier
+            .pointerInput(maxLabelWidthPx) {
+                detectTapGestures { offset ->
+                    val leftPad = maxLabelWidthPx + 8.dp.toPx()
+                    val rightPad = 8.dp.toPx()
+                    val plotWidth = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                    val normalized = ((offset.x - leftPad) / plotWidth).coerceIn(0f, 1f)
+                    val nearestBand = (normalized * (EQ_BAND_COUNT - 1))
+                        .roundToInt()
+                        .coerceIn(0, EQ_BAND_COUNT - 1)
+                    latestOnBandClick(nearestBand)
+                }
+            }
+            .clearAndSetSemantics {
+                contentDescription = "10-band frequency response curve. Tap to edit a band."
+            },
     ) {
         val measuredLabels = gridLabels.map { label ->
             textMeasurer.measure(text = label, style = axisLabelStyle)
@@ -891,11 +1157,13 @@ private fun VerticalBandFader(
     gainDb: Float,
     isActive: Boolean,
     onGainChange: (Float) -> Unit,
+    onClickBand: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     var dragGain by remember(bandIndex) { mutableStateOf<Float?>(null) }
     val displayGain = dragGain ?: gainDb
     val latestOnGainChange by rememberUpdatedState(onGainChange)
+    val latestOnClickBand by rememberUpdatedState(onClickBand)
 
     val activeColor = if (isActive) {
         MaterialTheme.colorScheme.primary
@@ -911,10 +1179,21 @@ private fun VerticalBandFader(
         MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    val isModifiedBand = abs(displayGain) > 0.05f
+    val isModifiedBand = abs(displayGain) > 0.04f
 
     Column(
-        modifier = Modifier.width(52.dp),
+        modifier = Modifier
+            .width(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Edit $frequencyLabel Hz band",
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    latestOnClickBand()
+                },
+            )
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -941,36 +1220,13 @@ private fun VerticalBandFader(
                     progressBarRangeInfo = ProgressBarRangeInfo(
                         current = displayGain,
                         range = EqEngine.MIN_GAIN_DB..EqEngine.MAX_GAIN_DB,
-                        steps = 47,
+                        steps = 239,
                     )
                     setProgress { targetValue ->
-                        val snapped = snapHalfDb(targetValue)
+                        val snapped = snapTenthDb(targetValue)
                         latestOnGainChange(snapped)
                         true
                     }
-                }
-                .pointerInput(bandIndex) {
-                    val padPx = 12.dp.toPx()
-                    fun yToSnappedGain(y: Float): Float {
-                        val usable = (size.height - 2f * padPx).coerceAtLeast(1f)
-                        val fraction = ((y - padPx) / usable).coerceIn(0f, 1f)
-                        val raw = EqEngine.MAX_GAIN_DB -
-                            fraction * (EqEngine.MAX_GAIN_DB - EqEngine.MIN_GAIN_DB)
-                        return snapHalfDb(raw)
-                    }
-
-                    detectTapGestures(
-                        onDoubleTap = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            dragGain = null
-                            latestOnGainChange(0f)
-                        },
-                        onTap = { offset ->
-                            val snapped = yToSnappedGain(offset.y)
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            latestOnGainChange(snapped)
-                        },
-                    )
                 }
                 .pointerInput(bandIndex) {
                     val padPx = 12.dp.toPx()
@@ -980,7 +1236,7 @@ private fun VerticalBandFader(
                         val fraction = ((y - padPx) / usable).coerceIn(0f, 1f)
                         val raw = EqEngine.MAX_GAIN_DB -
                             fraction * (EqEngine.MAX_GAIN_DB - EqEngine.MIN_GAIN_DB)
-                        return snapHalfDb(raw)
+                        return snapTenthDb(raw)
                     }
 
                     detectVerticalDragGestures(
@@ -1162,7 +1418,7 @@ private fun PreampAndLimiterCard(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "${formatSignedDb(snapHalfPreampDb(manualSliderPos))} dB",
+                                text = "${formatSignedDb(snapTenthPreampDb(manualSliderPos))} dB",
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFeatureSettings = "tnum",
                                 ),
@@ -1171,13 +1427,24 @@ private fun PreampAndLimiterCard(
                         }
                         Slider(
                             value = manualSliderPos,
-                            onValueChange = { manualSliderPos = it },
+                            onValueChange = { manualSliderPos = snapTenthPreampDb(it) },
                             onValueChangeFinished = {
-                                val snapped = snapHalfPreampDb(manualSliderPos)
+                                val snapped = snapTenthPreampDb(manualSliderPos)
                                 manualSliderPos = snapped
                                 onSetManualPreamp(snapped)
                             },
                             valueRange = EqEngine.MIN_PREAMP_DB..EqEngine.MAX_PREAMP_DB,
+                            steps = 179,
+                        )
+                        DbNudgeRow(
+                            currentDb = snapTenthPreampDb(manualSliderPos),
+                            minDb = EqEngine.MIN_PREAMP_DB,
+                            maxDb = EqEngine.MAX_PREAMP_DB,
+                            onSetDb = { next ->
+                                val snapped = snapTenthPreampDb(next)
+                                manualSliderPos = snapped
+                                onSetManualPreamp(snapped)
+                            },
                         )
                     }
                 }
@@ -1574,6 +1841,240 @@ private fun ImportAutoEqDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BandEditorDialog(
+    bandIndex: Int,
+    bandGainsDb: List<Float>,
+    isActive: Boolean,
+    onSelectBand: (Int) -> Unit,
+    onBandGainChange: (bandIndex: Int, gainDb: Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val safeIndex = bandIndex.coerceIn(0, EQ_BAND_COUNT - 1)
+    val freqHz = EQ_CENTER_FREQUENCIES_HZ[safeIndex]
+    val freqLabel = if (freqHz >= 1000) "${freqHz / 1000} kHz" else "$freqHz Hz"
+    val roleLabel = EQ_BAND_DESCRIPTIONS.getOrElse(safeIndex) { "" }
+    val currentGain = snapTenthDb(bandGainsDb.getOrElse(safeIndex) { 0f })
+    var sliderPos by remember(safeIndex) { mutableFloatStateOf(currentGain) }
+    LaunchedEffect(safeIndex, currentGain) {
+        if (abs(sliderPos - currentGain) > 0.04f) {
+            sliderPos = currentGain
+        }
+    }
+
+    val gainColor = when {
+        abs(sliderPos) <= 0.04f -> MaterialTheme.colorScheme.onSurfaceVariant
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = { onSelectBand(safeIndex - 1) },
+                    enabled = safeIndex > 0,
+                ) {
+                    Icon(
+                        imageVector = PixelPodsIcons.ArrowBack,
+                        contentDescription = "Previous band",
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = freqLabel,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    if (roleLabel.isNotEmpty()) {
+                        Text(
+                            text = roleLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { onSelectBand(safeIndex + 1) },
+                    enabled = safeIndex < EQ_BAND_COUNT - 1,
+                ) {
+                    Icon(
+                        imageVector = PixelPodsIcons.ChevronRight,
+                        contentDescription = "Next band",
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "${formatSignedDb(sliderPos)} dB",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = gainColor,
+                )
+
+                Slider(
+                    value = sliderPos,
+                    onValueChange = { raw ->
+                        val snapped = snapTenthDb(raw)
+                        if (snapped != sliderPos) {
+                            if (snapped == 0f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            sliderPos = snapped
+                            onBandGainChange(safeIndex, snapped)
+                        }
+                    },
+                    valueRange = EqEngine.MIN_GAIN_DB..EqEngine.MAX_GAIN_DB,
+                    steps = 239,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                DbNudgeRow(
+                    currentDb = sliderPos,
+                    minDb = EqEngine.MIN_GAIN_DB,
+                    maxDb = EqEngine.MAX_GAIN_DB,
+                    onSetDb = { next ->
+                        val snapped = snapTenthDb(next)
+                        sliderPos = snapped
+                        onBandGainChange(safeIndex, snapped)
+                    },
+                )
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+
+                // Quick-jump band strip so users can step across all 10 bands inside the modal
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (idx in 0 until EQ_BAND_COUNT) {
+                        val selected = idx == safeIndex
+                        val pillBg = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        }
+                        val pillFg = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pillBg)
+                                .clickable(role = Role.Tab) { onSelectBand(idx) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = EQ_BAND_LABELS[idx],
+                                style = MaterialTheme.typography.labelSmall,
+                                color = pillFg,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Done")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DbNudgeRow(
+    currentDb: Float,
+    minDb: Float,
+    maxDb: Float,
+    onSetDb: (Float) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val deltas = listOf(-1.0f to "−1.0", -0.1f to "−0.1")
+        deltas.forEach { (delta, label) ->
+            val enabled = currentDb > minDb + 0.04f
+            FilledTonalButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSetDb((currentDb + delta).coerceIn(minDb, maxDb))
+                },
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSetDb(0f)
+            },
+            enabled = abs(currentDb) > 0.04f,
+            modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = "0.0",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        val posDeltas = listOf(0.1f to "+0.1", 1.0f to "+1.0")
+        posDeltas.forEach { (delta, label) ->
+            val enabled = currentDb < maxDb - 0.04f
+            FilledTonalButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSetDb((currentDb + delta).coerceIn(minDb, maxDb))
+                },
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun eqStatusColor(status: EqAttachmentStatus) = when (status) {
     EqAttachmentStatus.ACTIVE_GLOBAL,
@@ -1585,18 +2086,12 @@ private fun eqStatusColor(status: EqAttachmentStatus) = when (status) {
     EqAttachmentStatus.INACTIVE -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-private fun snapHalfDb(db: Float): Float {
-    val snapped = (db * 2f).roundToInt() / 2f
-    return EqEngine.sanitizeGain(snapped)
-}
+private fun snapTenthDb(db: Float): Float = EqEngine.sanitizeGain(db)
 
-private fun snapHalfPreampDb(db: Float): Float {
-    val snapped = (db * 2f).roundToInt() / 2f
-    return EqEngine.sanitizePreamp(snapped)
-}
+private fun snapTenthPreampDb(db: Float): Float = EqEngine.sanitizePreamp(db)
 
 private fun formatSignedDb(db: Float): String {
-    val clean = if (abs(db) < 0.05f) 0f else db
+    val clean = if (abs(db) < 0.04f) 0f else db
     return when {
         clean > 0f -> String.format(Locale.US, "+%.1f", clean)
         clean < 0f -> String.format(Locale.US, "−%.1f", abs(clean))

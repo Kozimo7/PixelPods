@@ -11,9 +11,29 @@ val EQ_BAND_LABELS: List<String> = listOf(
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
 )
 
+val EQ_BAND_DESCRIPTIONS: List<String> = listOf(
+    "Sub-bass",
+    "Deep bass",
+    "Upper bass",
+    "Warmth",
+    "Low mids",
+    "Midrange",
+    "Upper mids",
+    "Presence",
+    "Brilliance",
+    "Air",
+)
+
 val EQ_UPPER_CUTOFFS_HZ: List<Float> = listOf(
     44f, 88f, 177f, 354f, 707f, 1414f, 2828f, 5657f, 11314f, 20000f,
 )
+
+enum class EqPresetCategory(val label: String) {
+    SIGNATURE("Signature"),
+    GENRES("Genres"),
+    SPOKEN("Spoken & Focus"),
+    CUSTOM("Custom"),
+}
 
 enum class EqAttachmentStatus(val label: String) {
     INACTIVE("Off"),
@@ -29,6 +49,7 @@ data class EqPreset(
     val name: String,
     val bandGainsDb: List<Float>,
     val isBuiltIn: Boolean = false,
+    val category: EqPresetCategory = if (isBuiltIn) EqPresetCategory.SIGNATURE else EqPresetCategory.CUSTOM,
 )
 
 data class EqConfig(

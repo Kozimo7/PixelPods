@@ -8,6 +8,7 @@ import com.pixelpods.app.model.EQ_UPPER_CUTOFFS_HZ
 import com.pixelpods.app.model.EqAction
 import com.pixelpods.app.model.EqConfig
 import com.pixelpods.app.model.EqPreset
+import com.pixelpods.app.model.EqPresetCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,8 +27,18 @@ class EqEngineTest {
         assertEquals(10, EQ_CENTER_FREQUENCIES_HZ.size)
         assertEquals(10, EQ_BAND_LABELS.size)
         assertEquals(10, EQ_UPPER_CUTOFFS_HZ.size)
-        assertEquals(6, EqEngine.builtInPresets.size)
+        assertEquals(18, EqEngine.builtInPresets.size)
         assertEquals(BUILTIN_FLAT_ID, EqEngine.builtInPresets.first().id)
+
+        assertEquals(6, EqEngine.builtInPresets.count { it.category == EqPresetCategory.SIGNATURE })
+        assertEquals(10, EqEngine.builtInPresets.count { it.category == EqPresetCategory.GENRES })
+        assertEquals(2, EqEngine.builtInPresets.count { it.category == EqPresetCategory.SPOKEN })
+        assertEquals(0, EqEngine.builtInPresets.count { it.category == EqPresetCategory.CUSTOM })
+
+        val ids = EqEngine.builtInPresets.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        val names = EqEngine.builtInPresets.map { it.name.lowercase(Locale.US) }
+        assertEquals(names.size, names.toSet().size)
 
         EqEngine.builtInPresets.forEach { preset ->
             assertTrue(preset.isBuiltIn)
@@ -86,7 +97,7 @@ class EqEngineTest {
 
         val bass = EqEngine.selectPreset(EqConfig(), EqEngine.BUILTIN_BASS_BOOST_ID)
         assertFalse(EqEngine.isModifiedFromActivePreset(bass))
-        val tweaked = EqEngine.setBandGain(bass, bandIndex = 0, gainDb = 4.7f)
+        val tweaked = EqEngine.setBandGain(bass, bandIndex = 0, gainDb = 4.6f)
         assertTrue(EqEngine.isModifiedFromActivePreset(tweaked))
         val unknownActive = bass.copy(activePresetId = "nonexistent")
         assertTrue(EqEngine.isModifiedFromActivePreset(unknownActive))

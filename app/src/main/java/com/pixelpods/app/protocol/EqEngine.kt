@@ -6,6 +6,7 @@ import com.pixelpods.app.model.EQ_CENTER_FREQUENCIES_HZ
 import com.pixelpods.app.model.EqAction
 import com.pixelpods.app.model.EqConfig
 import com.pixelpods.app.model.EqPreset
+import com.pixelpods.app.model.EqPresetCategory
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -27,6 +28,7 @@ object EqEngine {
     const val MAX_GAIN_DB = 12f
     const val MIN_PREAMP_DB = -12f
     const val MAX_PREAMP_DB = 6f
+    const val GAIN_STEP_DB = 0.1f
     const val MAX_CUSTOM_PRESETS = 32
     const val MAX_PRESET_NAME_LEN = 32
 
@@ -36,7 +38,21 @@ object EqEngine {
     const val BUILTIN_V_SHAPE_ID = "builtin_v_shape"
     const val BUILTIN_STUDIO_ID = "builtin_studio"
 
-    private const val MODIFIED_TOLERANCE_DB = 0.05f
+    const val BUILTIN_GENRE_POP_ID = "builtin_genre_pop"
+    const val BUILTIN_GENRE_ROCK_ID = "builtin_genre_rock"
+    const val BUILTIN_GENRE_HIPHOP_ID = "builtin_genre_hiphop"
+    const val BUILTIN_GENRE_EDM_ID = "builtin_genre_edm"
+    const val BUILTIN_GENRE_RNB_ID = "builtin_genre_rnb"
+    const val BUILTIN_GENRE_JAZZ_ID = "builtin_genre_jazz"
+    const val BUILTIN_GENRE_CLASSICAL_ID = "builtin_genre_classical"
+    const val BUILTIN_GENRE_ACOUSTIC_ID = "builtin_genre_acoustic"
+    const val BUILTIN_GENRE_METAL_ID = "builtin_genre_metal"
+    const val BUILTIN_GENRE_LOFI_ID = "builtin_genre_lofi"
+
+    const val BUILTIN_SPOKEN_PODCAST_ID = "builtin_spoken_podcast"
+    const val BUILTIN_SPOKEN_LATE_NIGHT_ID = "builtin_spoken_late_night"
+
+    private const val MODIFIED_TOLERANCE_DB = 0.04f
     private val GRAPHIC_EQ_PREFIX = Regex("^graphiceq\\s*:", RegexOption.IGNORE_CASE)
     private val PREAMP_HEADER_LINE = Regex("^preamp\\s*:.*$", RegexOption.IGNORE_CASE)
     private val TOKEN_SPLIT = Regex("[\\s:=]+")
@@ -44,41 +60,134 @@ object EqEngine {
     private val DOT_DECIMAL_TOKEN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)$")
 
     val builtInPresets: List<EqPreset> = listOf(
+        // Signature
         EqPreset(
             id = BUILTIN_FLAT_ID,
             name = "Flat",
             bandGainsDb = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
         ),
         EqPreset(
             id = BUILTIN_BASS_BOOST_ID,
             name = "Bass Boost",
             bandGainsDb = listOf(4.5f, 4.0f, 3.0f, 1.5f, 0f, 0f, 0f, 0.5f, 0.5f, 0f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
         ),
         EqPreset(
             id = BUILTIN_VOCAL_ID,
             name = "Vocal",
             bandGainsDb = listOf(-1.5f, -1.0f, -0.5f, 0.5f, 2.0f, 3.0f, 3.5f, 2.0f, 0.5f, 0f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
         ),
         EqPreset(
             id = BUILTIN_TREBLE_ID,
             name = "Treble",
             bandGainsDb = listOf(-0.5f, -0.5f, 0f, 0f, 0f, 0.5f, 1.5f, 3.0f, 4.0f, 4.5f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
         ),
         EqPreset(
             id = BUILTIN_V_SHAPE_ID,
             name = "V-Shape",
             bandGainsDb = listOf(4.0f, 3.5f, 2.0f, 0f, -1.5f, -1.5f, 0f, 2.0f, 3.5f, 4.0f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
         ),
         EqPreset(
             id = BUILTIN_STUDIO_ID,
             name = "Neutral / Studio",
             bandGainsDb = listOf(0.5f, 0.5f, 0f, -0.5f, 0f, 0.5f, 0.5f, 0f, -0.5f, 0.5f),
             isBuiltIn = true,
+            category = EqPresetCategory.SIGNATURE,
+        ),
+        // Genres
+        EqPreset(
+            id = BUILTIN_GENRE_POP_ID,
+            name = "Pop",
+            bandGainsDb = listOf(1.5f, 2.5f, 1.5f, 0f, -0.5f, 0.5f, 1.5f, 2.5f, 2.0f, 1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_ROCK_ID,
+            name = "Rock",
+            bandGainsDb = listOf(3.0f, 2.5f, 1.0f, -0.5f, -1.0f, 0.5f, 2.0f, 3.0f, 2.5f, 1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_HIPHOP_ID,
+            name = "Hip-Hop",
+            bandGainsDb = listOf(5.0f, 4.5f, 2.5f, 0.5f, -0.5f, 0f, 1.0f, 1.5f, 2.0f, 1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_EDM_ID,
+            name = "Electronic / EDM",
+            bandGainsDb = listOf(4.5f, 4.0f, 1.5f, -0.5f, -1.0f, 0f, 1.5f, 3.0f, 3.5f, 2.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_RNB_ID,
+            name = "R&B / Soul",
+            bandGainsDb = listOf(3.5f, 3.0f, 2.0f, 0.5f, -0.5f, 0.5f, 1.5f, 1.5f, 1.0f, 0.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_JAZZ_ID,
+            name = "Jazz",
+            bandGainsDb = listOf(1.5f, 1.0f, 0.5f, 1.0f, 0.5f, 0f, 1.0f, 1.5f, 2.0f, 1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_CLASSICAL_ID,
+            name = "Classical",
+            bandGainsDb = listOf(1.5f, 1.0f, 0f, 0f, 0f, 0.5f, 1.0f, 2.0f, 2.5f, 2.0f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_ACOUSTIC_ID,
+            name = "Acoustic",
+            bandGainsDb = listOf(1.0f, 1.5f, 1.0f, 0.5f, 0.5f, 1.0f, 2.0f, 2.5f, 2.0f, 1.0f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_METAL_ID,
+            name = "Metal",
+            bandGainsDb = listOf(3.5f, 2.5f, 0.5f, -1.5f, -2.0f, 0f, 2.5f, 3.5f, 3.0f, 2.0f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        EqPreset(
+            id = BUILTIN_GENRE_LOFI_ID,
+            name = "Lo-Fi / Warm",
+            bandGainsDb = listOf(2.5f, 2.0f, 1.5f, 1.0f, 0f, -0.5f, -1.0f, -1.5f, -2.0f, -2.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.GENRES,
+        ),
+        // Spoken & Focus
+        EqPreset(
+            id = BUILTIN_SPOKEN_PODCAST_ID,
+            name = "Podcast / Voice",
+            bandGainsDb = listOf(-3.0f, -2.5f, -1.0f, 0.5f, 2.0f, 3.5f, 3.0f, 1.5f, -0.5f, -1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.SPOKEN,
+        ),
+        EqPreset(
+            id = BUILTIN_SPOKEN_LATE_NIGHT_ID,
+            name = "Late Night",
+            bandGainsDb = listOf(2.0f, 1.5f, 0.5f, 0f, 0f, 0.5f, 0.5f, 0f, -1.0f, -1.5f),
+            isBuiltIn = true,
+            category = EqPresetCategory.SPOKEN,
         ),
     )
 
